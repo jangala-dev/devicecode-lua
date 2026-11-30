@@ -456,7 +456,12 @@ end
 -- A controller that stays ready (timeout() == 0) without making progress, as
 -- lua-http does while waiting for headers on an HTTP/2 connection that has hit
 -- EOF.  The pump must still let other fibres run (devicecode-lua#432).
-function M.test_pump_yields_while_controller_stays_ready_without_progress()
+-- A regression wedges the scheduler, so the payload only runs as the bounded
+-- child started by the regression test below, never in the ordinary suite.
+local STARVATION_PAYLOAD = 'test_pump_yields_while_controller_stays_ready_without_progress'
+
+M[STARVATION_PAYLOAD] = function ()
+	if os.getenv('TEST_FILTER') ~= STARVATION_PAYLOAD then return end
 	local ctl = {
 		steps = 0,
 		wrap = function (self) return self end,
@@ -488,7 +493,7 @@ end
 -- Run the payload in a subprocess: without the fix the pump never yields, so
 -- the scheduler wedges and only the subprocess timeout can report it.
 function M.test_regression_432_ready_controller_does_not_starve_scheduler()
-	local code = run_filtered_child('test_pump_yields_while_controller_stays_ready_without_progress',
+	local code = run_filtered_child(STARVATION_PAYLOAD,
 		tonumber(os.getenv('HTTP_PUMP_STARVATION_CHILD_TIMEOUT_S') or '') or 2)
 	eq(code, 0, 'pump-starvation payload should pass in a bounded child process')
 end
