@@ -35,6 +35,7 @@ local ALLOW_PREFIXES = {
 	{ 'state', 'fabric' },
 	{ 'state', 'update' },
 	{ 'state', 'workflow', 'update-job' },
+	{ 'state', 'ui-mockup' },
 }
 
 local LIVE_EVENT_PATTERNS = {}

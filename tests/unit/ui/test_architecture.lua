@@ -43,7 +43,7 @@ end
 function tests.test_ui_public_entry_has_no_websocket_export_for_first_cut()
 	local s = read_file('../src/services/ui.lua')
 	if s:find('services.ui.transport', 1, true) then fail('ui.lua exports UI transport') end
-	if s:find('services.ui.ws', 1, true) then fail('ui.lua exports WebSocket modules in first cut') end
+	if not s:find('services.ui.http.ws', 1, true) then fail('ui.lua does not export request-owned WebSocket helper') end
 	if not s:find("services.ui.http.sse", 1, true) then fail('ui.lua does not export SSE helper') end
 end
 

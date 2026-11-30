@@ -24,6 +24,12 @@ local DEFAULTS = {
 		queue_len = 256,
 		replay = false,
 	},
+	websocket = {
+		enabled = false, -- opt-in until Control-authorised projection is available
+		queue_len = 64,
+		max_snapshot_bytes = 512 * 1024,
+		session_recheck_s = 15,
+	},
 	sessions = {
 		prune_interval = 60,
 	},
@@ -39,6 +45,7 @@ local ROOT_KEYS = {
 	http = true,
 	static = true,
 	sse = true,
+	websocket = true,
 	updates = true,
 	sessions = true,
 	observability = true,
@@ -57,6 +64,7 @@ local HTTP_KEYS = {
 
 local STATIC_KEYS = { root = true, index = true, chunk_size = true }
 local SSE_KEYS = { enabled = true, queue_len = true, max_replay = true, replay = true, pattern = true }
+local WEBSOCKET_KEYS = { enabled = true, queue_len = true, max_snapshot_bytes = true, session_recheck_s = true }
 local UPDATE_KEYS = { enabled = true, upload = true, commit = true }
 local UPDATE_UPLOAD_KEYS = {
 	enabled = true,
@@ -219,6 +227,33 @@ local function normalise_sse(raw)
 	return out, nil
 end
 
+local function normalise_websocket(raw)
+	local err
+	raw, err = table_or_empty(raw, 'websocket')
+	if not raw then return nil, err end
+	local ok
+	ok, err = allowed(raw, WEBSOCKET_KEYS, 'websocket')
+	if not ok then return nil, err end
+	local out = copy_plain(DEFAULTS.websocket)
+	local v
+	v, err = bool_or_nil(raw.enabled, 'websocket.enabled')
+	if err then return nil, err end
+	if v ~= nil then out.enabled = v end
+	for _, key in ipairs({ 'queue_len', 'max_snapshot_bytes' }) do
+		v, err = non_negative_int_or_nil(raw[key], 'websocket.' .. key)
+		if err then return nil, err end
+		if v ~= nil then
+			if v == 0 then return nil, 'websocket.' .. key .. ' must be > 0' end
+			out[key] = v
+		end
+	end
+	v, err = positive_number_or_false_or_nil(raw.session_recheck_s, 'websocket.session_recheck_s')
+	if err then return nil, err end
+	if v == false then return nil, 'websocket.session_recheck_s must be > 0' end
+	if v ~= nil then out.session_recheck_s = v end
+	return out, nil
+end
+
 local function normalise_update_upload(raw)
 	local err
 	raw, err = table_required(raw, 'updates.upload')
@@ -347,6 +382,7 @@ function M.normalise(raw)
 	local http; http, err = normalise_http(raw.http); if not http then return nil, err end
 	local static; static, err = normalise_static(raw.static); if not static then return nil, err end
 	local sse; sse, err = normalise_sse(raw.sse); if not sse then return nil, err end
+	local websocket; websocket, err = normalise_websocket(raw.websocket); if not websocket then return nil, err end
 	local updates; updates, err = normalise_updates(raw.updates); if not updates then return nil, err end
 	local sessions; sessions, err = normalise_sessions(raw.sessions); if not sessions then return nil, err end
 	local observability; observability, err = normalise_observability(raw.observability)
@@ -358,6 +394,7 @@ function M.normalise(raw)
 		http = http,
 		static = static,
 		sse = sse,
+		websocket = websocket,
 		updates = updates,
 		sessions = sessions,
 		observability = observability,

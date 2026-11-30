@@ -3,7 +3,8 @@
 -- Bootstrap entrypoint.
 --
 -- Required env:
---   DEVICECODE_SERVICES   comma-separated service module names (e.g. "hal,config,monitor")
+--   DEVICECODE_SERVICES   comma-separated service names OR
+--   DEVICECODE_PROFILE    a profile in src/devices/ (e.g. "ui-mockup")
 --   DEVICECODE_STATE_DIR  persisted state root directory
 --
 -- Optional env:

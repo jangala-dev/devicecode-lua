@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en-GB">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Authenticated live page stability regression</title>
+<link rel="stylesheet" href="../../src/services/ui/www-demo/app/styles.css">
+<link rel="stylesheet" href="../../src/services/ui/www-demo/app/workbench.css">
+<link rel="stylesheet" href="../../src/services/ui/www-demo/vendor/chartist-2.2.1/index.css">
+<div id="host"></div>
+<script type="module">
+import van from '../../src/services/ui/www-demo/vendor/van-1.6.2.min.js';
+import {configureChartCatalogue} from '../../src/services/ui/www-demo/app/chart-catalogue.js';
+import {configureSourceCard} from '../../src/services/ui/www-demo/app/internet-source-card-catalogue.js';
+import {createLiveInternetPage} from '../../src/services/ui/www-demo/app/live-internet-page.js';
+import {createState} from '../../src/services/ui/www-demo/app/state.js';
+import {renderAppShell} from '../../src/services/ui/www-demo/app/shell.js';
+import {createTextContext} from '../../src/services/ui/www-demo/app/ui-text.js';
+import {syntheticInternet} from '../../src/services/ui/www-demo/app/workbench-fixtures.js';
+import {setLocale,t} from '../../src/services/ui/www-demo/app/i18n.js';
+const json=async url=>{const r=await fetch(url);if(!r.ok)throw Error(url);return r.json();};
+const locale=new URL(location.href).searchParams.get('locale')||'en-GB';
+const [charts,cards,manifest]=await Promise.all([json('./fixtures/charts.json'),json('./fixtures/internet-source-card.json'),json('./fixtures/compiled-shell.json')]);
+configureChartCatalogue(charts);configureSourceCard(cards);
+const state=createState();state.toolkit=manifest.toolkit;state.text=createTextContext(state);
+// The production locale helper fetches /model/locales/ from the UI service;
+// this standalone fixture instead loads the same local catalogues.
+const originalFetch=window.fetch;
+window.fetch=(url,...args)=>originalFetch(typeof url==='string'&&url.startsWith('/model/')?'../../src/services/ui/www-demo'+url:url,...args);
+try{await setLocale(state,locale,{persist:false});}finally{window.fetch=originalFetch;}
+const fixture=syntheticInternet('working');
+let active,mounts=0,ticks=0;
+const route=van.state('internet'),presenting=van.state(false);
+function tick(){
+  fixture.atMs+=1000;
+  const sample=structuredClone(fixture.history.at(-1));
+  sample.at_ms=fixture.atMs;sample.down_bps=17000000+(++ticks%20)*100000;
+  sample.uplinks['internet-connection/wan'].down_bps=sample.down_bps;
+  fixture.history.push(sample);
+  if(fixture.history.length>40)fixture.history.shift();
+  state.receive({schema:'devicecode.ui-mockup.authorised-view/1',resources:fixture.resources,
+    selected_uplink:fixture.selectedUplink,at_ms:fixture.atMs,connectivity_history:fixture.history,
+    scenario_name:'page-stability',version:ticks,revisions:{},permissions:{},simulated:true});
+}
+tick();
+// Same nested reactive mount as main.js and shell.js, including disposal.
+// Only transport is simulated; the real state, shell, pages and charts run.
+van.add(document.querySelector('#host'),()=>renderAppShell({manifest,context:'authenticated',route,
+  onRoute:id=>{route.val=id;},state,language:state.locale,detail:state.detail,
+  onLanguage:()=>{},onDetail:()=>{},onLogout:()=>{},onSignIn:()=>{},presenting,
+  translate:key=>t(state.messages,key),mainContent:()=>{
+    mounts++;active?.dispose();active=createLiveInternetPage({state,overview:route.val==='overview',
+      onSelect:()=>{},onManage:()=>{},detail:state.detail.val});return active.node;
+  }}));
+const timer=setInterval(tick,200);
+window.pageRegression={get mounts(){return mounts;},get ticks(){return ticks;},get page(){return active;},
+  stop(){clearInterval(timer);},tick};
+window.addEventListener('pagehide',()=>{clearInterval(timer);active?.dispose();},{once:true});
+</script>
+</html>

@@ -85,6 +85,25 @@ function M.decode(ctx)
 		if method == 'DELETE' or method == 'POST' then return { kind = 'logout' } end
 	end
 
+	if parts[2] == 'ui' and parts[3] == 'demo' and #parts == 4 then
+        if parts[4]=='snapshot' and method=='GET' then return {kind='demo_snapshot'} end
+        if parts[4]=='submit' and method=='POST' then return {kind='demo_submit'} end
+        if parts[4]=='control' and method=='POST' then return {kind='demo_control'} end
+        if parts[4]=='stream' and method=='GET' then return {kind='demo_stream'} end
+    end
+
+	if parts[2] == 'ui' and parts[3] == 'stream' and #parts == 3 and method == 'GET' then
+		return { kind = 'ui_stream' }
+	end
+
+	if parts[2] == 'ui' and parts[3] == 'description' and #parts == 3 and method == 'GET' then
+        return { kind = 'ui_description' }
+    end
+
+	if parts[2] == 'ui' and parts[3] == 'bootstrap' and #parts == 3 and method == 'GET' then
+		return { kind = 'ui_bootstrap' }
+	end
+
 	if parts[2] == 'local-ui' and parts[3] == 'bootstrap' and method == 'GET' then
 		return { kind = 'local_ui_bootstrap' }
 	end

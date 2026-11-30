@@ -146,3 +146,20 @@ help:
 	@echo "  lint          Run luacheck on $(SRC_DIR)/ and $(TEST_DIR)/"
 	@echo "  clean         Remove $(BUILD_DIR)/"
 	@echo "  help          Show this message"
+
+# UI demo contracts, fixture checks and deterministic Control/domain scenarios.
+# Uses the existing cjson.safe module; select a Lua interpreter that can load it.
+UI_TEST_LUA ?= luajit
+.PHONY: test-ui-model
+test-ui-model:
+	@$(UI_TEST_LUA) tools/sync_ui_demo.lua --check
+	@$(UI_TEST_LUA) tools/validate_ui_model.lua
+	@$(UI_TEST_LUA) tests/specs/run.lua
+	@$(UI_TEST_LUA) tools/replay_ui_scenarios.lua
+	@$(UI_TEST_LUA) tools/check_ui_stage3.lua
+	@$(UI_TEST_LUA) tests/simulation/run_unit.lua
+
+# Fast shell contract validation (LuaJIT / texlua with the devcontainer's Lua deps).
+.PHONY: test-ui-shell
+test-ui-shell:
+	@cd $(TEST_DIR) && $(UI_TEST_LUA) specs/run_ui_shell.lua

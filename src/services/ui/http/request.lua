@@ -7,6 +7,10 @@ local response_mod  = require 'services.ui.http.response'
 local routes        = require 'services.ui.http.routes'
 local static        = require 'services.ui.http.static'
 local sse           = require 'services.ui.http.sse'
+local ws            = require 'services.ui.http.ws'
+local demo_ws       = require 'services.ui.http.demo_ws'
+local demo          = require 'services.ui.http.demo'
+local security      = require 'services.ui.http.security'
 local queries       = require 'services.ui.queries'
 local local_model   = require 'services.ui.local_model'
 local auth          = require 'services.ui.auth'
@@ -131,9 +135,7 @@ local function json_body_table(ctx, deps, opts)
 end
 
 local function session_id_from(ctx)
-	return ctx.session_id
-		or (ctx.cookies and (ctx.cookies.sid or ctx.cookies.session or ctx.cookies.ui_session))
-		or ctx_header(ctx, 'x-session-id')
+	return security.session_id(ctx) or ctx_header(ctx, 'x-session-id')
 end
 
 local function principal_from(ctx, deps)
@@ -172,6 +174,18 @@ local function handle_local_ui_bootstrap(owner, deps)
 	local result = local_model.bootstrap(model:snapshot())
 	perform_response(owner:reply_json_op(200, result))
 	return { status = 'ok', route = 'local_ui_bootstrap' }
+end
+
+local function handle_ui_bootstrap(owner, ctx, deps)
+	if not principal_from(ctx, deps) then
+		perform_response(owner:reply_error_op(401, 'unauthenticated'))
+		return { status = 'unauthenticated' }
+	end
+	local model = assert(deps.model, 'UI bootstrap requires read model')
+	perform_response(owner:reply_json_op(200, local_model.bootstrap(model:snapshot()), {
+		['cache-control'] = 'no-store',
+	}))
+	return { status = 'ok', route = 'ui_bootstrap' }
 end
 
 local function call_local_rpc(scope, topic, payload, deps, timeout)
@@ -255,7 +269,11 @@ local function handle_diagnostics_stub(owner)
 end
 
 local function handle_login(owner, ctx, deps)
-	local body, berr = json_body_table(ctx, deps, { require_json_content_type = false })
+	if deps.demo and deps.demo.enabled and not security.same_origin(ctx,deps.session_cookie_secure) then
+        perform_response(owner:reply_error_op(403,'invalid_origin'))
+        return { status='denied' }
+    end
+    local body, berr = json_body_table(ctx, deps, { require_json_content_type = false })
 	if not body then
 		perform_response(owner:reply_error_op(nil, berr))
 		return { status = 'bad_request', err = berr }
@@ -268,14 +286,22 @@ local function handle_login(owner, ctx, deps)
 	local sess = assert(deps.sessions, 'login requires sessions'):create(principal, {
 		data = { user_agent = ctx_header(ctx, 'user-agent') },
 	})
-	perform_response(owner:reply_json_op(200, { session = sess }))
+	local cookie, cerr = security.session_cookie(sess.id, deps.session_cookie_secure ~= false)
+	if not cookie then error(cerr or 'session_cookie_failed', 0) end
+	perform_response(owner:reply_json_op(200, { session = sess }, {
+		['set-cookie'] = cookie,
+		['cache-control'] = 'no-store',
+	}))
 	return { status = 'ok', session_id = sess.id }
 end
 
 local function handle_logout(owner, ctx, deps)
 	local sid = session_id_from(ctx)
 	if sid and deps.sessions then deps.sessions:delete(sid) end
-	perform_response(owner:reply_json_op(200, { ok = true }))
+	perform_response(owner:reply_json_op(200, { ok = true }, {
+		['set-cookie'] = security.clear_cookie(deps.session_cookie_secure ~= false),
+		['cache-control'] = 'no-store',
+	}))
 	return { status = 'ok' }
 end
 
@@ -286,7 +312,7 @@ local function handle_session_get(owner, ctx, deps)
 		perform_response(owner:reply_error_op(401, 'unauthenticated'))
 		return { status = 'unauthenticated' }
 	end
-	perform_response(owner:reply_json_op(200, { session = sess }))
+	perform_response(owner:reply_json_op(200, { session = sess }, { ['cache-control'] = 'no-store' }))
 	return { status = 'ok' }
 end
 
@@ -466,6 +492,41 @@ local function handle_command(scope, owner, ctx, route, deps)
 	return { status = 'ok' }
 end
 
+local function handle_demo(scope, owner, ctx, route, deps)
+    local principal = principal_from(ctx,deps)
+    local mutation = route.kind=='demo_submit' or route.kind=='demo_control'
+    if not demo.allowed(deps,principal) then
+        perform_response(owner:reply_error_op(403,'demo_access_denied'))
+        return {status='denied'}
+    end
+    if mutation and not demo.mutation_allowed(ctx,deps,principal) then
+        perform_response(owner:reply_error_op(403,'invalid_origin'))
+        return {status='denied'}
+    end
+    local method = route.kind=='demo_snapshot' and 'snapshot' or
+        route.kind=='demo_submit' and 'submit' or 'control'
+    local payload={}
+    if mutation then
+        local err
+        payload,err=json_body_table(ctx,deps,{require_json_content_type=true,max_bytes=16384})
+        if not payload then
+            perform_response(owner:reply_error_op(400,err))
+            return {status='invalid_request'}
+        end
+    end
+    local reply,err=fibers.perform(deps.conn:call_op(demo.topic(method),payload,{timeout=5}))
+    if not reply then
+        perform_response(owner:reply_error_op(503,err or 'demo_service_unavailable'))
+        return {status='unavailable'}
+    end
+    if reply.ok~=true then
+        perform_response(owner:reply_json_op(400,{ok=false,error=reply.err or 'demo_request_rejected'},{['cache-control']='no-store'}))
+        return {status='rejected'}
+    end
+    perform_response(owner:reply_json_op(200,{ok=true,result=reply.result},{['cache-control']='no-store'}))
+    return {status='ok',route=route.kind}
+end
+
 function M.run(scope, ctx, deps)
 	deps = deps or {}
 	local owner = response_mod.new(ctx, { encode = deps.encode_json or default_encode_json })
@@ -485,8 +546,23 @@ function M.run(scope, ctx, deps)
 		return { status = 'not_found' }
 	end
 
-	if route.kind == 'read' then
+	if route.kind == 'ui_description' then
+        if not (deps.demo and deps.demo.enabled == true and deps.demo.loopback == true and deps.ui_description) then
+            perform_response(owner:reply_error_op(404, 'not_found'))
+            return { status = 'not_found' }
+        end
+        perform_response(owner:reply_json_op(200, deps.ui_description, { ['cache-control']='no-store' }))
+        return { status = 'ok', route = 'ui_description' }
+    elseif route.kind=='demo_stream' then
+        return demo_ws.run(scope,owner,ctx,deps)
+    elseif route.kind=='demo_snapshot' or route.kind=='demo_submit' or route.kind=='demo_control' then
+        return handle_demo(scope,owner,ctx,route,deps)
+    elseif route.kind == 'read' then
 		return handle_read(owner, route, deps)
+	elseif route.kind == 'ui_bootstrap' then
+		return handle_ui_bootstrap(owner, ctx, deps)
+	elseif route.kind == 'ui_stream' then
+		return ws.run(scope, owner, ctx, deps)
 	elseif route.kind == 'local_ui_bootstrap' then
 		return handle_local_ui_bootstrap(owner, deps)
 	elseif route.kind == 'gsm_apns_get' then

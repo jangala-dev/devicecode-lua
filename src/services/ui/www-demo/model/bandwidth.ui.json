@@ -1,0 +1,209 @@
+{
+  "schema": "devicecode.ui.description/1",
+  "catalogue": "resources.json",
+  "views": {
+    "network-public-glance": {
+      "resource": "local-network",
+      "kind": "status-tile",
+      "title_key": "network.glance.title",
+      "accessible_summary_key": "network.glance.aria",
+      "fields": [
+        "identity.name",
+        "state.health",
+        "state.internet_access"
+      ]
+    },
+    "network-glance": {
+      "resource": "local-network",
+      "kind": "status-tile",
+      "title_key": "network.glance.title",
+      "accessible_summary_key": "network.glance.aria",
+      "fields": [
+        "identity.name",
+        "state.health",
+        "state.connected_clients"
+      ]
+    },
+    "network-list": {
+      "resource": "local-network",
+      "kind": "collection",
+      "title_key": "networks.title",
+      "fields": [
+        "identity.name",
+        "state.health",
+        "state.connected_clients"
+      ]
+    },
+    "network-detail": {
+      "resource": "local-network",
+      "kind": "detail",
+      "title_key": "network.details",
+      "fields": [
+        "identity.name",
+        "state.health",
+        "state.attachments",
+        "state.internet_access",
+        "state.connected_clients"
+      ]
+    },
+    "bandwidth-editor": {
+      "resource": "local-network",
+      "kind": "editor",
+      "title_key": "policy.bandwidth.title",
+      "description_key": "policy.bandwidth.help",
+      "fields": [
+        "intent.bandwidth",
+        "state.reconciliation",
+        "state.intent_eligibility"
+      ],
+      "operation": "local-network.bandwidth.set",
+      "inputs": [
+        "intent.bandwidth"
+      ]
+    },
+    "policy-context": {
+      "resource": "local-network",
+      "kind": "context",
+      "title_key": "policy.context",
+      "fields": [
+        "effective.bandwidth",
+        "applied.bandwidth",
+        "state.reconciliation",
+        "state.intent_eligibility",
+        "state.internet_access"
+      ]
+    },
+    "policy-compare": {
+      "resource": "local-network",
+      "kind": "comparison",
+      "title_key": "policy.compare",
+      "fields": [
+        "intent.bandwidth",
+        "effective.bandwidth",
+        "applied.bandwidth"
+      ]
+    }
+  },
+  "compositions": [
+    {
+      "id": "bandwidth-phone",
+      "task": "edit-bandwidth",
+      "when": {
+        "space": "narrow",
+        "mode": "manage",
+        "detail": "standard",
+        "surface": "management"
+      },
+      "navigation": "focus-stack",
+      "regions": [
+        {
+          "id": "picker",
+          "view": "network-list",
+          "behaviour": "focused"
+        },
+        {
+          "id": "network",
+          "view": "network-detail",
+          "behaviour": "focused"
+        },
+        {
+          "id": "editor",
+          "view": "bandwidth-editor",
+          "behaviour": "focused"
+        },
+        {
+          "id": "context",
+          "view": "policy-context",
+          "behaviour": "on-demand"
+        }
+      ]
+    },
+    {
+      "id": "bandwidth-workspace",
+      "task": "edit-bandwidth",
+      "when": {
+        "space": "wide",
+        "mode": "manage",
+        "detail": "standard",
+        "surface": "management"
+      },
+      "navigation": "persistent-context",
+      "regions": [
+        {
+          "id": "network-picker",
+          "view": "network-list",
+          "behaviour": "persistent"
+        },
+        {
+          "id": "editor",
+          "view": "bandwidth-editor",
+          "behaviour": "persistent"
+        },
+        {
+          "id": "context",
+          "view": "policy-context",
+          "behaviour": "persistent"
+        },
+        {
+          "id": "comparison",
+          "view": "policy-compare",
+          "behaviour": "expanded"
+        }
+      ]
+    },
+    {
+      "id": "network-wallboard",
+      "task": "monitor-network",
+      "when": {
+        "space": "wallboard",
+        "mode": "monitor",
+        "detail": "essential",
+        "surface": "management"
+      },
+      "navigation": "wallboard",
+      "regions": [
+        {
+          "id": "network-health",
+          "view": "network-glance",
+          "behaviour": "glance"
+        }
+      ]
+    },
+    {
+      "id": "network-public",
+      "task": "monitor-network",
+      "when": {
+        "space": "narrow",
+        "mode": "browse",
+        "detail": "essential",
+        "surface": "public-network"
+      },
+      "navigation": "focus-stack",
+      "regions": [
+        {
+          "id": "network-health",
+          "view": "network-public-glance",
+          "behaviour": "focused"
+        }
+      ]
+    },
+    {
+      "id": "network-compact",
+      "task": "monitor-network",
+      "when": {
+        "space": "narrow",
+        "mode": "browse",
+        "detail": "essential",
+        "surface": "management"
+      },
+      "navigation": "focus-stack",
+      "regions": [
+        {
+          "id": "network-health",
+          "view": "network-glance",
+          "behaviour": "focused"
+        }
+      ]
+    }
+  ]
+}

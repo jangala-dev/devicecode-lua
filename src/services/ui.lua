@@ -23,6 +23,7 @@ local M = {
 		response = require 'services.ui.http.response',
 		static = require 'services.ui.http.static',
 		sse = require 'services.ui.http.sse',
+		ws = require 'services.ui.http.ws',
 	},
 	update = {
 		client = require 'services.ui.update.client',

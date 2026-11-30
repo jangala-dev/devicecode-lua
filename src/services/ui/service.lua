@@ -257,6 +257,11 @@ local function listener_config_key(cfg)
 		tostring(h.path or ''),
 		tostring(h.tls or false),
 		tostring(h.max_accept_queue or ''),
+		-- A WebSocket policy change must replace the listener's request opts.
+		tostring(cfg.websocket and cfg.websocket.enabled or false),
+		tostring(cfg.websocket and cfg.websocket.queue_len or ''),
+		tostring(cfg.websocket and cfg.websocket.max_snapshot_bytes or ''),
+		tostring(cfg.websocket and cfg.websocket.session_recheck_s or ''),
 	}, '|')
 end
 
@@ -426,6 +431,7 @@ local function build_listener_opts(state, cfg, listener_generation, listener_id)
 	local h = cfg.http or {}
 	local s = cfg.static or {}
 	local sse_cfg = cfg.sse or {}
+	local websocket_cfg = cfg.websocket or {}
 	local updates = cfg.updates or {}
 	local upload = updates.upload or {}
 	local commit = updates.commit or {}
@@ -438,7 +444,17 @@ local function build_listener_opts(state, cfg, listener_generation, listener_id)
 		max_accept_queue = h.max_accept_queue,
 	}
 
-	local update_opts = shallow_copy(params.update or {})
+	local demo_cfg = params.demo or {}
+    local ui_description = nil
+    if demo_cfg.enabled == true then
+        -- Compile the validated, public-safe presentation catalogue once per listener start.
+        ui_description = require('services.ui.description.compiler').compile()
+    end
+    local is_loopback = h.host == '127.0.0.1' or h.host == '::1'
+    if demo_cfg.enabled == true and not (params.env == 'dev' and is_loopback and h.tls == false) then
+        error('ui development bridge requires dev and HTTP loopback', 0)
+    end
+    local update_opts = shallow_copy(params.update or {})
 	update_opts.max_bytes = upload.max_bytes
 	update_opts.enabled = updates.enabled == true and upload.enabled == true
 	update_opts.require_auth = upload.require_auth
@@ -464,6 +480,10 @@ local function build_listener_opts(state, cfg, listener_generation, listener_id)
 		watch_owner = state.watch_owner,
 		sessions = state.sessions,
 		auth = state.auth,
+		demo = { enabled=demo_cfg.enabled==true, env=params.env, loopback=is_loopback },
+        ui_description = ui_description,
+		session_cookie_secure = h.tls == true,
+		websocket = shallow_copy(websocket_cfg),
 		connect = params.connect,
 		events_port = service_events.port(state.done_tx, {
 			service_id = state.service_id or 'ui',

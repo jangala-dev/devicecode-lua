@@ -159,4 +159,18 @@ function M.test_rejects_legacy_uploads_field()
 	ok(tostring(err):find('unknown field', 1, true))
 end
 
+function M.test_websocket_is_opt_in_bounded_and_validated()
+	local cfg = ok(config.normalise({ schema = config.SCHEMA }))
+	eq(cfg.websocket.enabled, false)
+	eq(cfg.websocket.queue_len, 64)
+	cfg = ok(config.normalise({ websocket = { enabled = true, queue_len = 8, session_recheck_s = 2 } }))
+	eq(cfg.websocket.enabled, true)
+	eq(cfg.websocket.queue_len, 8)
+	eq(cfg.websocket.session_recheck_s, 2)
+	local bad = config.normalise({ websocket = { queue_len = 0 } })
+	eq(bad, nil)
+	bad = config.normalise({ websocket = { unrecognised = true } })
+	eq(bad, nil)
+end
+
 return M

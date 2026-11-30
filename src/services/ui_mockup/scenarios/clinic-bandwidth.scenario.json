@@ -1,0 +1,452 @@
+{
+  "schema": "devicecode.ui.scenario/1",
+  "id": "bigbox-clinic-bandwidth-and-failover",
+  "title": "Clinic: edit Jangala shaping policy during mobile WAN failover",
+  "product": "bigbox",
+  "seed": 18472,
+  "clock": {
+    "start": "2026-11-10T09:00:00Z",
+    "mode": "virtual"
+  },
+  "catalogue": "resources.json",
+  "entry": {
+    "surface": "management",
+    "ingress_network": "adm",
+    "actor": "partner-operator"
+  },
+  "model": {
+    "intent_accept_ms": 100,
+    "intent_resolve_ms": 400,
+    "domain_apply_ms": 2500,
+    "wan_failover_ms": 3000
+  },
+  "actors": [
+    {
+      "id": "partner-operator",
+      "principal": "partner-a/field-operator",
+      "authn_method": "mock"
+    },
+    {
+      "id": "visitor",
+      "principal": "anonymous",
+      "authn_method": "anonymous"
+    },
+    {
+      "id": "product-owner",
+      "principal": "jangala-owner",
+      "authn_method": "mock"
+    }
+  ],
+  "authority": {
+    "epochs": [
+      {
+        "id": "partner-a/epoch-7",
+        "principal": "partner-a/field-operator",
+        "status": "active"
+      },
+      {
+        "id": "jangala/epoch-2",
+        "principal": "jangala-owner",
+        "status": "active"
+      }
+    ],
+    "grants": [
+      {
+        "principal": "partner-a/field-operator",
+        "epoch": "partner-a/epoch-7",
+        "operation": "network.bandwidth.manage",
+        "resource": "local-network/jan"
+      },
+      {
+        "principal": "jangala-owner",
+        "epoch": "jangala/epoch-2",
+        "operation": "authority.epoch.retire",
+        "resource": "product/clinic-bigbox"
+      }
+    ]
+  },
+  "resources": {
+    "product/clinic-bigbox": {
+      "origin": "fixture",
+      "identity": {
+        "id": "clinic-bigbox",
+        "kind": "bigbox"
+      },
+      "state": {
+        "health": "healthy",
+        "internet": "available"
+      }
+    },
+    "local-network/jan": {
+      "origin": "stock-config-projection",
+      "identity": {
+        "id": "jan",
+        "name": "Jangala"
+      },
+      "state": {
+        "health": "healthy",
+        "connected_clients": 18,
+        "attachments": [
+          "wifi:radio0/Jangala",
+          "wifi:radio1/Jangala"
+        ],
+        "internet_access": "available",
+        "reconciliation": "applied",
+        "intent_eligibility": "eligible"
+      },
+      "intent": {
+        "bandwidth": {
+          "schema": "devicecode.network.bandwidth-policy/3",
+          "scope": "ip-host",
+          "mode": "budgeted_peak",
+          "download": {
+            "sustained_bps": 500000,
+            "peak_bps": 2000000,
+            "burst_mode": "standard",
+            "burst_budget_bytes": 187500,
+            "excess_budget_bits": 1500000,
+            "target_peak_duration_ms": 1000
+          },
+          "upload": {
+            "sustained_bps": 250000,
+            "peak_bps": 250000,
+            "burst_budget_bytes": 1500,
+            "speed_burst": false
+          },
+          "queue": {
+            "discipline": "fq_codel",
+            "parameters": {
+              "flows": 1024,
+              "limit": 10240,
+              "memory_limit": "16Mb",
+              "target": "5ms",
+              "interval": "100ms"
+            }
+          },
+          "preset_id": "basic-sd"
+        }
+      },
+      "effective": {
+        "bandwidth": {
+          "schema": "devicecode.network.bandwidth-policy/3",
+          "scope": "ip-host",
+          "mode": "budgeted_peak",
+          "download": {
+            "sustained_bps": 500000,
+            "peak_bps": 2000000,
+            "burst_mode": "standard",
+            "burst_budget_bytes": 187500,
+            "excess_budget_bits": 1500000,
+            "target_peak_duration_ms": 1000
+          },
+          "upload": {
+            "sustained_bps": 250000,
+            "peak_bps": 250000,
+            "burst_budget_bytes": 1500,
+            "speed_burst": false
+          },
+          "queue": {
+            "discipline": "fq_codel",
+            "parameters": {
+              "flows": 1024,
+              "limit": 10240,
+              "memory_limit": "16Mb",
+              "target": "5ms",
+              "interval": "100ms"
+            }
+          },
+          "preset_id": "basic-sd"
+        }
+      },
+      "applied": {
+        "bandwidth": {
+          "schema": "devicecode.network.bandwidth-policy/3",
+          "scope": "ip-host",
+          "mode": "budgeted_peak",
+          "download": {
+            "sustained_bps": 500000,
+            "peak_bps": 2000000,
+            "burst_mode": "standard",
+            "burst_budget_bytes": 187500,
+            "excess_budget_bits": 1500000,
+            "target_peak_duration_ms": 1000
+          },
+          "upload": {
+            "sustained_bps": 250000,
+            "peak_bps": 250000,
+            "burst_budget_bytes": 1500,
+            "speed_burst": false
+          },
+          "queue": {
+            "discipline": "fq_codel",
+            "parameters": {
+              "flows": 1024,
+              "limit": 10240,
+              "memory_limit": "16Mb",
+              "target": "5ms",
+              "interval": "100ms"
+            }
+          },
+          "preset_id": "basic-sd"
+        }
+      }
+    },
+    "local-network/clinic-staff": {
+      "origin": "fixture",
+      "identity": {
+        "id": "clinic-staff",
+        "name": "Clinic Staff"
+      },
+      "state": {
+        "health": "healthy",
+        "connected_clients": 7,
+        "attachments": [
+          "wifi:fixture-clinic-staff"
+        ],
+        "internet_access": "available",
+        "reconciliation": "idle",
+        "intent_eligibility": "unknown"
+      }
+    },
+    "internet-connection/wan": {
+      "origin": "stock-config-projection",
+      "identity": {
+        "id": "wan",
+        "name": "Ethernet WAN",
+        "name_source": "device-default",
+        "name_token": "ethernet_wan"
+      },
+      "state": {
+        "availability": "available",
+        "media": "wired",
+        "isp": {
+          "name": "Starlink",
+          "evidence": "configured"
+        },
+        "access": {
+          "type": "satellite",
+          "evidence": "configured"
+        },
+        "speed_tests": [
+          {
+            "at_ms": 0,
+            "down_bps": 45000000,
+            "method": "speedtest"
+          }
+        ],
+        "used_by": [
+          "local-network/jan",
+          "local-network/clinic-staff"
+        ]
+      }
+    },
+    "internet-connection/modem-primary": {
+      "origin": "stock-config-projection",
+      "identity": {
+        "id": "modem-primary",
+        "name": "Mobile data",
+        "name_source": "device-default",
+        "name_token": "mobile_data"
+      },
+      "state": {
+        "availability": "available",
+        "media": "cellular",
+        "session": "connection-session/mobile-primary",
+        "subscription": "mobile-subscription/sim-primary",
+        "speed_tests": [
+          {
+            "at_ms": 0,
+            "down_bps": 31000000,
+            "method": "speedtest"
+          }
+        ],
+        "signal": {
+          "rsrp_dbm": -92
+        },
+        "used_by": [
+          "local-network/jan",
+          "local-network/clinic-staff"
+        ],
+        "equipment": "device/modem-primary"
+      }
+    },
+    "connection-session/mobile-primary": {
+      "origin": "fixture",
+      "identity": {
+        "id": "mobile-primary",
+        "kind": "mobile-data-session"
+      },
+      "state": {
+        "registered": true,
+        "connected": true,
+        "internet_reachable": true,
+        "technology": "5g",
+        "uplink": "internet-connection/modem-primary",
+        "operator_name": "Provider A",
+        "operator_source": "demo-fixture",
+        "operator_token": "provider_a"
+      }
+    },
+    "mobile-subscription/sim-primary": {
+      "origin": "fixture",
+      "identity": {
+        "id": "sim-primary",
+        "name": "Provider A SIM",
+        "kind": "physical",
+        "name_source": "device-default",
+        "name_token": "provider_a_sim"
+      },
+      "state": {
+        "available": true,
+        "enabled": true,
+        "locked": false,
+        "assignment": "internet-connection/modem-primary",
+        "slot": "Slot 1",
+        "location": {
+          "kind": "physical-slot",
+          "index": 1
+        }
+      },
+      "history": [
+        {
+          "at_ms": 0,
+          "kind": "subscription_assigned"
+        }
+      ]
+    },
+    "device/modem-primary": {
+      "identity": {
+        "id": "modem-primary",
+        "name": "Primary modem",
+        "kind": "cellular-modem"
+      },
+      "state": {
+        "present": true,
+        "status": "available",
+        "modem_state": "connected"
+      }
+    }
+  },
+  "schedule": [
+    {
+      "at_ms": 10000,
+      "kind": "actor.intent.submit",
+      "actor": "partner-operator",
+      "resource": "local-network/jan",
+      "operation": "local-network.bandwidth.set",
+      "payload": {
+        "bandwidth": {
+          "schema": "devicecode.network.bandwidth-policy/3",
+          "scope": "ip-host",
+          "mode": "budgeted_peak",
+          "download": {
+            "sustained_bps": 800000,
+            "peak_bps": 3000000,
+            "burst_mode": "custom",
+            "burst_budget_bytes": 500000
+          },
+          "upload": {
+            "sustained_bps": 400000,
+            "peak_bps": 400000,
+            "burst_budget_bytes": 1500,
+            "speed_burst": false
+          },
+          "queue": {
+            "discipline": "fq_codel",
+            "parameters": {
+              "flows": 1024,
+              "limit": 10240,
+              "memory_limit": "16Mb",
+              "target": "5ms",
+              "interval": "100ms"
+            }
+          }
+        },
+        "expected_revision": 1
+      },
+      "note": "Control decides eligibility and creates authoritative Intent; this is not a direct cfg/net write"
+    },
+    {
+      "at_ms": 20000,
+      "kind": "environment.capacity.observe",
+      "resource": "internet-connection/wan",
+      "down_bps": 43000000,
+      "note": "Explicit simulated speed test result; unrelated to traffic utilisation"
+    },
+    {
+      "at_ms": 45000,
+      "kind": "environment.uplink.set",
+      "resource": "internet-connection/wan",
+      "status": "unavailable",
+      "note": "Wired upstream fails; mobile remains eligible"
+    },
+    {
+      "at_ms": 95000,
+      "kind": "authority.epoch.retire",
+      "actor": "product-owner",
+      "target_epoch": "partner-a/epoch-7",
+      "note": "Test loss of authority: existing Intent is no longer eligible unless independently authorised"
+    }
+  ],
+  "variation": [
+    {
+      "target": "local-network/jan.state.connected_clients",
+      "stream": "clients:jan",
+      "distribution": "bounded-arrivals",
+      "min": 10,
+      "max": 35,
+      "step": 2,
+      "every_ms": 5000
+    },
+    {
+      "target": "local-network/clinic-staff.state.connected_clients",
+      "stream": "clients:staff",
+      "distribution": "bounded-arrivals",
+      "min": 3,
+      "max": 15,
+      "step": 1,
+      "every_ms": 7000
+    },
+    {
+      "target": "internet-connection/modem-primary.state.signal.rsrp_dbm",
+      "stream": "cellular:primary:rsrp",
+      "distribution": "bounded-random-walk",
+      "min": -115,
+      "max": -75,
+      "step": 3,
+      "every_ms": 2000
+    }
+  ],
+  "assertions": [
+    {
+      "at_ms": 0,
+      "path": "local-network/jan.intent.bandwidth.download.sustained_bps",
+      "equals": 500000,
+      "reason": "Matches reference NET stock shaping config"
+    },
+    {
+      "at_ms": 0,
+      "path": "local-network/jan.intent.bandwidth.download.peak_bps",
+      "equals": 2000000,
+      "reason": "Peak is not the sustained limit"
+    },
+    {
+      "at_ms": 30000,
+      "path": "local-network/jan.state.reconciliation",
+      "equals": "applied",
+      "reason": "Future engine must verify accepted/resolved/applied before marking complete"
+    },
+    {
+      "at_ms": 70000,
+      "path": "internet-connection/wan.state.availability",
+      "equals": "unavailable",
+      "reason": "Fault injection changes WAN state; not local Wi-Fi health"
+    },
+    {
+      "at_ms": 100000,
+      "path": "local-network/jan.state.intent_eligibility",
+      "equals": "ineligible",
+      "reason": "Retired Epoch makes the previous Intent ineligible; policy resolution must reassess"
+    }
+  ]
+}

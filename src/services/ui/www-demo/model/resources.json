@@ -1,0 +1,552 @@
+{
+  "schema": "devicecode.ui.resource-catalogue/1",
+  "types": {
+    "local-network": {
+      "label": "resource.local_network",
+      "identity_field": "identity.id",
+      "description_key": "resource.local_network.description",
+      "fields": {
+        "identity.id": {
+          "type": "string",
+          "source": "identity",
+          "label": "network.id",
+          "exposure": "authenticated"
+        },
+        "identity.name": {
+          "type": "string",
+          "source": "identity",
+          "label": "network.name",
+          "exposure": "public-candidate"
+        },
+        "state.health": {
+          "type": "enum",
+          "source": "state",
+          "label": "network.health",
+          "exposure": "public-candidate",
+          "values": [
+            "healthy",
+            "degraded",
+            "unavailable",
+            "unknown"
+          ],
+          "value_label_keys": {
+            "healthy": "enum.network.health.healthy",
+            "degraded": "enum.network.health.degraded",
+            "unavailable": "enum.network.health.unavailable",
+            "unknown": "enum.network.health.unknown"
+          }
+        },
+        "state.connected_clients": {
+          "type": "integer",
+          "source": "state",
+          "label": "network.clients",
+          "exposure": "authenticated",
+          "unit": "people",
+          "min": 0
+        },
+        "state.attachments": {
+          "type": "list",
+          "source": "state",
+          "label": "network.attachments",
+          "exposure": "authenticated"
+        },
+        "state.internet_access": {
+          "type": "enum",
+          "source": "state",
+          "label": "network.internet",
+          "exposure": "public-candidate",
+          "values": [
+            "available",
+            "limited",
+            "unavailable",
+            "unknown"
+          ],
+          "value_label_keys": {
+            "available": "enum.network.internet.available",
+            "limited": "enum.network.internet.limited",
+            "unavailable": "enum.network.internet.unavailable",
+            "unknown": "enum.network.internet.unknown"
+          }
+        },
+        "state.intent_eligibility": {
+          "type": "enum",
+          "source": "state",
+          "label": "policy.eligibility",
+          "exposure": "authenticated",
+          "values": [
+            "eligible",
+            "ineligible",
+            "unknown"
+          ],
+          "value_label_keys": {
+            "eligible": "enum.policy.eligibility.eligible",
+            "ineligible": "enum.policy.eligibility.ineligible",
+            "unknown": "enum.policy.eligibility.unknown"
+          }
+        },
+        "state.reconciliation": {
+          "type": "enum",
+          "source": "state",
+          "label": "policy.reconciliation",
+          "exposure": "authenticated",
+          "values": [
+            "idle",
+            "accepted",
+            "resolved",
+            "applying",
+            "applied",
+            "ineligible",
+            "failed",
+            "unknown"
+          ],
+          "value_label_keys": {
+            "idle": "enum.policy.reconciliation.idle",
+            "accepted": "enum.policy.reconciliation.accepted",
+            "resolved": "enum.policy.reconciliation.resolved",
+            "applying": "enum.policy.reconciliation.applying",
+            "applied": "enum.policy.reconciliation.applied",
+            "ineligible": "enum.policy.reconciliation.ineligible",
+            "failed": "enum.policy.reconciliation.failed",
+            "unknown": "enum.policy.reconciliation.unknown"
+          }
+        },
+        "effective.bandwidth": {
+          "type": "object",
+          "source": "effective",
+          "label": "policy.effective",
+          "exposure": "privileged"
+        },
+        "applied.bandwidth": {
+          "type": "object",
+          "source": "applied",
+          "label": "policy.applied",
+          "exposure": "privileged"
+        },
+        "intent.bandwidth": {
+          "type": "object",
+          "source": "intent",
+          "label": "policy.bandwidth.title",
+          "exposure": "privileged",
+          "schema": "devicecode.network.bandwidth-policy/3"
+        }
+      },
+      "operations": {
+        "local-network.bandwidth.set": {
+          "kind": "intent",
+          "grant": "network.bandwidth.manage",
+          "inputs": [
+            "intent.bandwidth"
+          ],
+          "guards": [
+            "authenticated-principal",
+            "valid-authority-epoch",
+            "expected-revision",
+            "network-access-policy"
+          ],
+          "feedback": [
+            "submitted",
+            "accepted",
+            "resolved",
+            "applying",
+            "applied",
+            "ineligible",
+            "rejected",
+            "failed"
+          ],
+          "description_key": "operation.bandwidth.set"
+        }
+      }
+    },
+    "internet-connection": {
+      "label": "resource.internet_connection",
+      "identity_field": "identity.id",
+      "fields": {
+        "identity.id": {
+          "type": "string",
+          "source": "identity",
+          "label": "connection.id",
+          "exposure": "authenticated"
+        },
+        "identity.name": {
+          "type": "string",
+          "source": "identity",
+          "label": "connection.name",
+          "exposure": "public-candidate"
+        },
+        "state.signal.rsrp_dbm": {
+          "type": "number",
+          "source": "state",
+          "label": "connection.signal.rsrp",
+          "exposure": "privileged",
+          "unit": "dBm",
+          "nullable": true
+        },
+        "state.availability": {
+          "type": "enum",
+          "source": "state",
+          "label": "connection.availability",
+          "exposure": "public-candidate",
+          "values": [
+            "available",
+            "degraded",
+            "unavailable",
+            "unknown"
+          ],
+          "value_label_keys": {
+            "available": "enum.connection.availability.available",
+            "degraded": "enum.connection.availability.degraded",
+            "unavailable": "enum.connection.availability.unavailable",
+            "unknown": "enum.connection.availability.unknown"
+          }
+        },
+        "state.media": {
+          "type": "enum",
+          "source": "state",
+          "label": "connection.media",
+          "exposure": "authenticated",
+          "values": [
+            "wired",
+            "cellular",
+            "satellite",
+            "other"
+          ],
+          "value_label_keys": {
+            "wired": "enum.connection.media.wired",
+            "cellular": "enum.connection.media.cellular",
+            "satellite": "enum.connection.media.satellite",
+            "other": "enum.connection.media.other"
+          }
+        },
+        "state.used_by": {
+          "type": "list",
+          "source": "state",
+          "label": "connection.used_by",
+          "exposure": "privileged"
+        },
+        "state.operational_role": {
+          "type": "string",
+          "source": "state",
+          "label": "resource_field.operational_role",
+          "exposure": "authenticated"
+        },
+        "state.equipment": {
+          "type": "string",
+          "source": "state",
+          "label": "resource_field.equipment",
+          "exposure": "authenticated"
+        },
+        "state.subscription": {
+          "type": "string",
+          "source": "state",
+          "label": "resource_field.subscription",
+          "exposure": "authenticated",
+          "nullable": true
+        },
+        "state.session": {
+          "type": "string",
+          "source": "state",
+          "label": "resource_field.session",
+          "exposure": "authenticated",
+          "nullable": true
+        },
+        "state.reason": {
+          "type": "string",
+          "source": "state",
+          "label": "resource_field.reason",
+          "exposure": "authenticated",
+          "nullable": true
+        }
+      },
+      "operations": {}
+    },
+    "product": {
+      "label": "resource.product",
+      "identity_field": "identity.id",
+      "fields": {
+        "identity.id": {
+          "type": "string",
+          "source": "identity",
+          "label": "product.id",
+          "exposure": "public-candidate"
+        },
+        "identity.kind": {
+          "type": "enum",
+          "source": "identity",
+          "label": "product.kind",
+          "exposure": "public-candidate",
+          "values": [
+            "bigbox",
+            "getbox"
+          ],
+          "value_label_keys": {
+            "bigbox": "enum.product.kind.bigbox",
+            "getbox": "enum.product.kind.getbox"
+          }
+        },
+        "state.health": {
+          "type": "enum",
+          "source": "state",
+          "label": "product.health",
+          "exposure": "public-candidate",
+          "values": [
+            "healthy",
+            "degraded",
+            "unavailable",
+            "unknown"
+          ],
+          "value_label_keys": {
+            "healthy": "enum.product.health.healthy",
+            "degraded": "enum.product.health.degraded",
+            "unavailable": "enum.product.health.unavailable",
+            "unknown": "enum.product.health.unknown"
+          }
+        },
+        "state.internet": {
+          "type": "enum",
+          "source": "state",
+          "label": "product.internet",
+          "exposure": "public-candidate",
+          "values": [
+            "available",
+            "degraded",
+            "unavailable",
+            "unknown"
+          ],
+          "value_label_keys": {
+            "available": "enum.product.internet.available",
+            "degraded": "enum.product.internet.degraded",
+            "unavailable": "enum.product.internet.unavailable",
+            "unknown": "enum.product.internet.unknown"
+          }
+        }
+      },
+      "operations": {}
+    },
+    "device": {
+      "label": "resource.device",
+      "identity_field": "identity.id",
+      "fields": {
+        "identity.id": {
+          "type": "string",
+          "source": "identity",
+          "label": "resource_field.identity",
+          "exposure": "authenticated"
+        },
+        "identity.name": {
+          "type": "string",
+          "source": "identity",
+          "label": "resource_field.name",
+          "exposure": "authenticated"
+        },
+        "identity.kind": {
+          "type": "string",
+          "source": "identity",
+          "label": "resource_field.kind",
+          "exposure": "authenticated"
+        },
+        "state.present": {
+          "type": "boolean",
+          "source": "state",
+          "label": "resource_field.present",
+          "exposure": "authenticated"
+        },
+        "state.status": {
+          "type": "string",
+          "source": "state",
+          "label": "resource_field.status",
+          "exposure": "authenticated"
+        },
+        "state.subscription_source": {
+          "type": "string",
+          "source": "state",
+          "label": "resource_field.subscription_source",
+          "exposure": "authenticated"
+        }
+      },
+      "operations": {}
+    },
+    "mobile-subscription": {
+      "label": "resource.mobile_subscription",
+      "identity_field": "identity.id",
+      "fields": {
+        "identity.id": {
+          "type": "string",
+          "source": "identity",
+          "label": "resource_field.identity",
+          "exposure": "privileged"
+        },
+        "identity.name": {
+          "type": "string",
+          "source": "identity",
+          "label": "resource_field.name",
+          "exposure": "authenticated"
+        },
+        "identity.kind": {
+          "type": "string",
+          "source": "identity",
+          "label": "resource_field.kind",
+          "exposure": "authenticated"
+        },
+        "state.available": {
+          "type": "boolean",
+          "source": "state",
+          "label": "resource_field.available",
+          "exposure": "authenticated"
+        },
+        "state.enabled": {
+          "type": "boolean",
+          "source": "state",
+          "label": "resource_field.enabled",
+          "exposure": "authenticated"
+        },
+        "state.assignment": {
+          "type": "string",
+          "source": "state",
+          "label": "resource_field.assignment",
+          "exposure": "authenticated"
+        },
+        "state.slot": {
+          "type": "string",
+          "source": "state",
+          "label": "resource_field.slot",
+          "exposure": "authenticated"
+        },
+        "state.euicc": {
+          "type": "string",
+          "source": "state",
+          "label": "resource_field.euicc",
+          "exposure": "privileged"
+        },
+        "state.masked_iccid": {
+          "type": "string",
+          "source": "state",
+          "label": "resource_field.masked_identifier",
+          "exposure": "authenticated"
+        }
+      },
+      "operations": {}
+    },
+    "connection-session": {
+      "label": "resource.connection_session",
+      "identity_field": "identity.id",
+      "fields": {
+        "identity.id": {
+          "type": "string",
+          "source": "identity",
+          "label": "resource_field.identity",
+          "exposure": "authenticated"
+        },
+        "identity.kind": {
+          "type": "string",
+          "source": "identity",
+          "label": "resource_field.kind",
+          "exposure": "authenticated"
+        },
+        "state.registered": {
+          "type": "boolean",
+          "source": "state",
+          "label": "resource_field.registered",
+          "exposure": "authenticated"
+        },
+        "state.connected": {
+          "type": "boolean",
+          "source": "state",
+          "label": "resource_field.connected",
+          "exposure": "authenticated"
+        },
+        "state.internet_reachable": {
+          "type": "boolean",
+          "source": "state",
+          "label": "resource_field.internet_reachable",
+          "exposure": "authenticated"
+        },
+        "state.technology": {
+          "type": "string",
+          "source": "state",
+          "label": "resource_field.technology",
+          "exposure": "authenticated"
+        },
+        "state.uplink": {
+          "type": "string",
+          "source": "state",
+          "label": "resource_field.uplink",
+          "exposure": "authenticated"
+        }
+      },
+      "operations": {}
+    },
+    "internet-routing-policy": {
+      "label": "resource.internet_routing_policy",
+      "identity_field": "identity.id",
+      "fields": {
+        "identity.id": {
+          "type": "string",
+          "source": "identity",
+          "label": "resource_field.identity",
+          "exposure": "authenticated"
+        },
+        "identity.name": {
+          "type": "string",
+          "source": "identity",
+          "label": "resource_field.name",
+          "exposure": "authenticated"
+        },
+        "effective.routing": {
+          "type": "object",
+          "source": "effective",
+          "label": "resource_field.routing",
+          "exposure": "authenticated"
+        },
+        "state.reconciliation": {
+          "type": "string",
+          "source": "state",
+          "label": "resource_field.reconciliation",
+          "exposure": "authenticated"
+        },
+        "intent.routing": {
+          "type": "object",
+          "source": "intent",
+          "label": "resource_field.routing_intent",
+          "exposure": "authenticated"
+        },
+        "applied.routing": {
+          "type": "object",
+          "source": "applied",
+          "label": "resource_field.routing_applied",
+          "exposure": "authenticated"
+        },
+        "state.intent_eligibility": {
+          "type": "string",
+          "source": "state",
+          "label": "resource_field.intent_eligibility",
+          "exposure": "authenticated"
+        }
+      },
+      "operations": {
+        "internet.routing.configure": {
+          "kind": "intent",
+          "grant": "internet.routing.manage",
+          "inputs": [
+            "intent.routing"
+          ],
+          "guards": [
+            "authenticated-principal",
+            "valid-authority-epoch",
+            "expected-revision"
+          ],
+          "feedback": [
+            "submitted",
+            "accepted",
+            "resolved",
+            "applying",
+            "applied",
+            "ineligible",
+            "rejected",
+            "failed"
+          ],
+          "description_key": "operation.routing.configure"
+        }
+      }
+    }
+  }
+}

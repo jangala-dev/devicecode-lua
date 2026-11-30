@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en-GB">
+<meta charset="utf-8">
+<title>Card collection geometry regression</title>
+<link rel="stylesheet" href="../../src/services/ui/www-demo/app/styles.css">
+<style>
+  #test-host { --ui-space-normal:16px; --ui-space-section:24px; }
+  #test-host article { min-block-size:44px; }
+</style>
+<pre id="result">Running</pre>
+<div id="test-host"></div>
+<script type="module">
+// Browser-only regression exercising the actual collection lifecycle.
+// Serve the repository root over HTTP, or enable local module access.
+import {createCardCollection,syncCollectionChildren} from '../../src/services/ui/www-demo/app/ui-card-composition.js';
+const root=document.querySelector('#test-host');
+const result=document.querySelector('#result');
+const frame=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+const assert=(condition,message)=>{if(!condition)throw Error(message);};
+let checks=0;
+function railReset(rail){rail.scrollLeft=0;}
+const spec={default:'browse',modes:[{id:'browse',layout:'horizontal-scroll',item_presentation:'card',label:'Browse'},
+  {id:'inspect',layout:'list',item_presentation:'compact-row',label:'List'}],columns:[{id:'name',label:'Name',sortable:true}],
+  gap:'normal',rail_min_width_px:360,rail_width_px:440,rail_max_width_px:480,rail_peek_px:72,grid_min_width_px:400};
+function card(i){const node=document.createElement('article');node.dataset.uiCardSurface='independent';node.textContent=`Card ${i+1}`;return node;}
+function checkRail(c,count,width,position){
+  const rail=c.host,inner=rail.clientWidth-8,available=(inner-(count-1)*16)/count;
+  const fit=count===1||available>=360;
+  const nav=c.node.querySelector('.ui-card-rail-navigation');
+  const message=`${c.node.dir}/${count}/${width}/${position}`;
+  const cards=Array.from(rail.children,n=>n.getBoundingClientRect());
+  assert(cards.every(n=>n.width<=480.5),message+': exceeds max');
+  assert(cards.every(n=>Math.abs(n.width-cards[0].width)<1),message+': unequal cards');
+  if(inner>=360)assert(cards.every(n=>n.width>=359.5),message+': below minimum');
+  if(fit){
+    assert(rail.scrollWidth<=rail.clientWidth+1,message+': incidental overflow');
+    assert(nav.hidden,message+': redundant controls');
+    assert(Math.abs(cards[0].width-Math.min(440,available))<1,message+': expected fit width');
+  }else{
+    assert(rail.scrollWidth>rail.clientWidth+1,message+': no meaningful scrolling');
+    assert(!nav.hidden,message+': scroll controls missing');
+    const r=rail.getBoundingClientRect();
+    assert(cards.some(n=>n.right<=r.right+1&&n.left>=r.left-1),message+': no full card');
+  }
+  checks++;
+}
+try{
+  for(const direction of ['ltr','rtl'])for(const count of [1,2,3,32]){
+    const nodes=Array.from({length:count},(_,i)=>card(i));
+    const c=createCardCollection(spec,{items:nodes,label:()=> 'Connections'});
+    c.node.dir=direction;root.replaceChildren(c.node);
+    for(const width of [280,320,375,480,508,680,743,744,860,900,950,1000,1120,1440,1700]){
+      c.node.style.inlineSize=width+'px';await frame();
+      railReset(c.host);await frame();checkRail(c,count,width,'start');
+      assert(nodes.every((n,i)=>c.host.children[i]===n),'resize replaced cards');
+      if(c.host.scrollWidth>c.host.clientWidth+1){
+        c.host.scrollLeft=(direction==='rtl'?-1:1)*c.host.scrollWidth;
+        await frame();checkRail(c,count,width,'end');
+      }
+    }
+    // Count changes and toggling List must re-evaluate fit without remounting.
+    c.node.style.inlineSize='860px';syncCollectionChildren(c.host,nodes.slice(0,1));
+    await frame();checkRail(c,1,860,'remove');
+    syncCollectionChildren(c.host,nodes);await frame();checkRail(c,count,860,'restore');
+    c.setMode('inspect');await frame();c.setMode('browse');await frame();checkRail(c,count,860,'mode');
+  }
+  const group=document.createElement('div');group.className='ui-card-composition-layout';
+  group.dataset.uiCardLayout='adaptive';group.style.cssText='--ui-composition-gap:var(--ui-space-section,24px);--ui-composition-min:350px;--ui-composition-floor:calc((100% - 24px) / 2)';
+  group.append(document.createElement('article'),document.createElement('article'));root.replaceChildren(group);
+  for(const width of [440,1000]){
+    group.style.inlineSize=width+'px';await frame();
+    const [a,b]=Array.from(group.children,n=>n.getBoundingClientRect());
+    assert(Math.abs((width===440?b.top-a.bottom:b.left-a.right)-24)<1,'integrated section gap');checks++;
+  }
+  result.textContent=`PASS: ${checks} browser geometry checks`;
+}catch(error){result.textContent=`FAIL: ${error.message}`;throw error;}
+</script>
+</html>

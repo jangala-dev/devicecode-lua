@@ -1,0 +1,215 @@
+{
+  "schema": "devicecode.ui.scenario/1",
+  "id": "bigbox-public-offline",
+  "title": "Public visitor sees healthy LAN with unavailable internet",
+  "product": "bigbox",
+  "seed": 187,
+  "clock": {
+    "start": "2026-11-10T10:00:00Z",
+    "mode": "virtual"
+  },
+  "catalogue": "resources.json",
+  "entry": {
+    "surface": "public-network",
+    "ingress_network": "jan",
+    "actor": "public-visitor"
+  },
+  "model": {
+    "intent_accept_ms": 100,
+    "intent_resolve_ms": 400,
+    "domain_apply_ms": 2500,
+    "wan_failover_ms": 3000
+  },
+  "actors": [
+    {
+      "id": "public-visitor",
+      "principal": "anonymous",
+      "authn_method": "anonymous"
+    }
+  ],
+  "authority": {
+    "epochs": [],
+    "grants": []
+  },
+  "resources": {
+    "product/clinic-bigbox": {
+      "origin": "fixture",
+      "identity": {
+        "id": "clinic-bigbox",
+        "kind": "bigbox"
+      },
+      "state": {
+        "health": "degraded",
+        "internet": "unavailable"
+      }
+    },
+    "local-network/jan": {
+      "origin": "stock-config-projection",
+      "identity": {
+        "id": "jan",
+        "name": "Jangala"
+      },
+      "state": {
+        "health": "healthy",
+        "connected_clients": 12,
+        "attachments": [
+          "wifi:radio0/Jangala",
+          "wifi:radio1/Jangala"
+        ],
+        "internet_access": "unavailable",
+        "reconciliation": "idle",
+        "intent_eligibility": "unknown"
+      },
+      "intent": {
+        "bandwidth": {
+          "schema": "devicecode.network.bandwidth-policy/3",
+          "scope": "ip-host",
+          "mode": "budgeted_peak",
+          "download": {
+            "sustained_bps": 500000,
+            "peak_bps": 2000000,
+            "burst_mode": "standard",
+            "burst_budget_bytes": 187500,
+            "excess_budget_bits": 1500000,
+            "target_peak_duration_ms": 1000
+          },
+          "upload": {
+            "sustained_bps": 250000,
+            "peak_bps": 250000,
+            "burst_budget_bytes": 1500,
+            "speed_burst": false
+          },
+          "queue": {
+            "discipline": "fq_codel",
+            "parameters": {
+              "flows": 1024,
+              "limit": 10240,
+              "memory_limit": "16Mb",
+              "target": "5ms",
+              "interval": "100ms"
+            }
+          },
+          "preset_id": "basic-sd"
+        }
+      },
+      "effective": {
+        "bandwidth": {
+          "schema": "devicecode.network.bandwidth-policy/3",
+          "scope": "ip-host",
+          "mode": "budgeted_peak",
+          "download": {
+            "sustained_bps": 500000,
+            "peak_bps": 2000000,
+            "burst_mode": "standard",
+            "burst_budget_bytes": 187500,
+            "excess_budget_bits": 1500000,
+            "target_peak_duration_ms": 1000
+          },
+          "upload": {
+            "sustained_bps": 250000,
+            "peak_bps": 250000,
+            "burst_budget_bytes": 1500,
+            "speed_burst": false
+          },
+          "queue": {
+            "discipline": "fq_codel",
+            "parameters": {
+              "flows": 1024,
+              "limit": 10240,
+              "memory_limit": "16Mb",
+              "target": "5ms",
+              "interval": "100ms"
+            }
+          },
+          "preset_id": "basic-sd"
+        }
+      },
+      "applied": {
+        "bandwidth": {
+          "schema": "devicecode.network.bandwidth-policy/3",
+          "scope": "ip-host",
+          "mode": "budgeted_peak",
+          "download": {
+            "sustained_bps": 500000,
+            "peak_bps": 2000000,
+            "burst_mode": "standard",
+            "burst_budget_bytes": 187500,
+            "excess_budget_bits": 1500000,
+            "target_peak_duration_ms": 1000
+          },
+          "upload": {
+            "sustained_bps": 250000,
+            "peak_bps": 250000,
+            "burst_budget_bytes": 1500,
+            "speed_burst": false
+          },
+          "queue": {
+            "discipline": "fq_codel",
+            "parameters": {
+              "flows": 1024,
+              "limit": 10240,
+              "memory_limit": "16Mb",
+              "target": "5ms",
+              "interval": "100ms"
+            }
+          },
+          "preset_id": "basic-sd"
+        }
+      }
+    },
+    "internet-connection/wan": {
+      "origin": "stock-config-projection",
+      "identity": {
+        "id": "wan",
+        "name": "Ethernet WAN",
+        "name_source": "device-default",
+        "name_token": "ethernet_wan"
+      },
+      "state": {
+        "availability": "unavailable",
+        "media": "wired",
+        "used_by": [
+          "local-network/jan"
+        ]
+      }
+    },
+    "internet-connection/modem-primary": {
+      "origin": "stock-config-projection",
+      "identity": {
+        "id": "modem-primary",
+        "name": "Mobile data",
+        "name_source": "device-default",
+        "name_token": "mobile_data"
+      },
+      "state": {
+        "availability": "unavailable",
+        "media": "cellular",
+        "used_by": [
+          "local-network/jan"
+        ]
+      }
+    }
+  },
+  "schedule": [],
+  "variation": [],
+  "assertions": [
+    {
+      "at_ms": 0,
+      "path": "local-network/jan.state.health",
+      "equals": "healthy",
+      "reason": "Local access and internet availability must not be conflated"
+    },
+    {
+      "at_ms": 0,
+      "path": "local-network/jan.state.internet_access",
+      "equals": "unavailable",
+      "reason": "Client-facing status describes the actual constraint"
+    },
+    {
+      "at_ms": 0,
+      "path": "product/clinic-bigbox.state.internet",
+      "equals": "unavailable",
+      "reason": "Product-level internet health is unavailable"
+    }
+  ]
+}

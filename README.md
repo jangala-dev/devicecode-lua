@@ -11,13 +11,15 @@ For on-box runs, copy both `src/` and `vendor/` to the target, then run deviceco
 
 ### Required environment variables
 
-- `DEVICECODE_SERVICES`: Comma-separated services to start (example: `hal,config,monitor`).
+- `DEVICECODE_SERVICES`: Comma-separated services to start (example: `hal,config,monitor`), **or** `DEVICECODE_PROFILE`: select `src/devices/<name>.lua`. Set one, not both.
 - `DEVICECODE_CONFIG_DIR`: Directory that contains `<CONFIG_TARGET>.json` used at startup by HAL.
 - `CONFIG_TARGET`: Base filename (without `.json`) for the config blob consumed by the config service.
 
 ### Optional environment variables
 
 - `DEVICECODE_ENV`: `dev` or `prod` (defaults to `dev`).
+
+The optional `DEVICECODE_PROFILE=ui-mockup` selects the minimal HTTP, UI and synthetic preview services, with development-only configuration bootstrap. See `docs/devhost/ui-mockup.md`.
 
 ### Run command
 

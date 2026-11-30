@@ -6,6 +6,7 @@ local fibers = require 'fibers'
 local op     = require 'fibers.op'
 local sleep  = require 'fibers.sleep'
 local authz  = require 'devicecode.authz'
+local profiles = require 'devicecode.profile'
 local busmod = require 'bus'
 
 local safe   = require 'coxpcall'
@@ -61,6 +62,22 @@ local function cleanup_child_scope(child, reason)
     child:cancel(reason or 'cleanup')
 end
 
+-- Keep the service option hand-off explicit. Do not drop development
+-- authentication or bridge settings supplied by a validated device profile.
+local function service_start_options(name, env, connect_as, extra_opts)
+    return {
+        name         = name,
+        env          = env,
+        connect      = connect_as,
+        services     = extra_opts and extra_opts.services or nil,
+        run_http     = extra_opts and extra_opts.run_http or nil,
+        verify_login = extra_opts and extra_opts.verify_login or nil,
+        config       = extra_opts and extra_opts.config or nil,
+        auth_opts    = extra_opts and extra_opts.auth_opts or nil,
+        demo         = extra_opts and extra_opts.demo or nil,
+    }
+end
+
 local function spawn_service(child, bus, name, mod, env, extra_opts)
     return child:spawn(function()
         local conn = bus:connect({
@@ -68,19 +85,10 @@ local function spawn_service(child, bus, name, mod, env, extra_opts)
         })
 
         local function connect_as(principal)
-            return bus:connect({
-                principal = principal,
-            })
+            return bus:connect({ principal = principal })
         end
 
-        mod.start(conn, {
-            name         = name,
-            env          = env,
-            connect      = connect_as,
-            services     = extra_opts and extra_opts.services or nil,
-            run_http     = extra_opts and extra_opts.run_http or nil,
-            verify_login = extra_opts and extra_opts.verify_login or nil,
-        })
+        mod.start(conn, service_start_options(name, env, connect_as, extra_opts))
 
         error(('service returned unexpectedly: %s'):format(tostring(name)), 0)
     end)
@@ -175,7 +183,30 @@ function M.run(scope, params)
     local env = params.env or (os.getenv('DEVICECODE_ENV') or 'dev')
     local exit_grace_period = params.exit_grace_period or EXIT_GRACE_PERIOD
 
-    local service_names = parse_csv(params.services_csv or require_env('DEVICECODE_SERVICES'))
+    -- Explicit CSV and device profiles are alternative ways to select services.
+    -- Existing DEVICECODE_SERVICES deployments remain unchanged.
+    local profile_name = params.profile or os.getenv('DEVICECODE_PROFILE')
+    local services_csv = params.services_csv or os.getenv('DEVICECODE_SERVICES')
+    if profile_name == '' then profile_name = nil end
+    if services_csv == '' then services_csv = nil end
+    if profile_name and services_csv then
+        error('DEVICECODE_PROFILE and DEVICECODE_SERVICES are mutually exclusive', 2)
+    end
+
+    local profile = nil
+    if profile_name then
+        local loaded, perr = profiles.load(profile_name, env, params.profile_loader)
+        if not loaded then error(perr, 2) end
+        profile = loaded
+    end
+
+    local service_names
+    if profile then
+        service_names = {}
+        for i, name in ipairs(profile.services) do service_names[i] = name end
+    else
+        service_names = parse_csv(services_csv or require_env('DEVICECODE_SERVICES'))
+    end
     if #service_names == 0 then
         error('DEVICECODE_SERVICES must contain at least one service name', 2)
     end
@@ -189,11 +220,25 @@ function M.run(scope, params)
     local service_loader = params.service_loader or function(name)
         return require('services.' .. name)
     end
-    local service_opts = params.service_opts or {}
+    local service_opts = params.service_opts or (profile and profile.service_opts) or {}
 
     local main_conn = bus:connect({
         principal = authz.service_principal('main'),
     })
+
+    -- The devhost profile may seed cfg topics without a HAL or config service.
+    -- Retain before spawning: config_watch replays retained configuration.
+    if profile and profile.bootstrap_config then
+        local names = {}
+        for name in pairs(profile.bootstrap_config) do names[#names + 1] = name end
+        table.sort(names)
+        for _, name in ipairs(names) do
+            main_conn:retain({ 'cfg', name }, {
+                rev = 1,
+                data = profile.bootstrap_config[name],
+            })
+        end
+    end
 
     retain_main_state(main_conn, 'starting', {
         env      = env,
@@ -309,5 +354,7 @@ function M.run(scope, params)
         sleep.sleep(10.0)
     end
 end
+
+M._test = { service_start_options = service_start_options }
 
 return M

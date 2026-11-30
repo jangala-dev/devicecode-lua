@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en-GB">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Internet Source collection presentation acceptance</title>
+<link rel="stylesheet" href="../../src/services/ui/www-demo/app/styles.css">
+<link rel="stylesheet" href="../../src/services/ui/www-demo/app/workbench.css">
+<link rel="stylesheet" href="../../src/services/ui/www-demo/vendor/chartist-2.2.1/index.css">
+<style>
+body {padding:16px;--surface:#fff;}
+#test-host{max-width:100%;margin-inline:auto;}
+</style>
+<h1>Internet Sources</h1>
+<p id="result">Loading</p>
+<div id="test-host"></div>
+<script type="module">
+import {configureChartCatalogue} from '../../src/services/ui/www-demo/app/chart-catalogue.js';
+import {configureSourceCard} from '../../src/services/ui/www-demo/app/internet-source-card-catalogue.js';
+import {createInternetSourceCollection} from '../../src/services/ui/www-demo/app/internet-source-collection.js';
+import {projectInternetSources} from '../../src/services/ui/www-demo/app/internet-model.js';
+import {syntheticInternet} from '../../src/services/ui/www-demo/app/workbench-fixtures.js';
+const fetchJSON=async url=>{const response=await fetch(url);if(!response.ok)throw Error(url);return response.json();};
+const locale=new URL(location.href).searchParams.get('locale')||'en-GB';
+document.documentElement.lang=locale;
+document.documentElement.dir=locale==='ar'?'rtl':'ltr';
+const [charts,cards,messages]=await Promise.all([
+  fetchJSON('./fixtures/charts.json'),fetchJSON('./fixtures/internet-source-card.json'),
+  fetchJSON('../../src/services/ui/www-demo/model/locales/'+locale+'.json')]);
+configureChartCatalogue(charts);configureSourceCard(cards);
+const fixture=syntheticInternet('working');
+const sources=projectInternetSources(fixture.resources,fixture).uplinks;
+const count=Number(new URL(location.href).searchParams.get('count')||sources.length);
+for(let i=sources.length;i<count;i++){
+  const source=structuredClone(sources[i%sources.length]);
+  source.key='internet-connection/extra-'+i;source.id='extra-'+i;source.name='Connection '+(i+1);source.nameOrigin='user';
+  sources.push(source);
+}
+let opened=null;
+const collection=createInternetSourceCollection(sources,{messages,onOpen:id=>{opened=id;}});
+document.querySelector('#test-host').append(collection.node);
+window.collectionTest={collection,sources,get opened(){return opened;}};
+document.querySelector('#result').textContent='Ready';
+</script>

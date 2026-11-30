@@ -9,7 +9,7 @@ It is responsible for:
 ```text
 static UI route policy
 read-model queries
-server-sent events
+server-sent events and opt-in WebSocket snapshots/deltas
 local sessions
 authentication policy
 firmware upload policy
@@ -161,3 +161,11 @@ Finalisers terminate contexts and unresolved requests immediately.
 ## HTTP listener dependency
 
 A configured UI HTTP listener depends on `cap/http/<id>/status`. Missing HTTP status, `available=false`, `no_route`, or `http_backend_not_ready` are admission failures. The UI read model and session machinery may continue running while listener work is `waiting_for_http`.
+
+## Opt-in WebSocket and simulated UI development
+
+See [the UI stream prototype](ui-stream-v1.md) and the
+[`ui-mockup` service](../devhost/ui-mockup.md). The new stream reuses the
+HTTP service WebSocket handles; no new `http` transport implementation is
+introduced. Its current redacted read projection and session cookie are
+transitional and must not be mistaken for final Control/Grant authorisation.
