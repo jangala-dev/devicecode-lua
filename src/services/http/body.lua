@@ -4,6 +4,7 @@
 -- control-plane fields.
 
 local fibers = require 'fibers'
+local runtime = require 'fibers.runtime'
 
 local M = {}
 
@@ -76,10 +77,16 @@ function M.copy_response_to_sink_op(response, sink, opts)
 				if err then return nil, err end
 				break
 			end
-			copied = copied + #chunk
-			if copied > limit then return nil, opts.too_large_error or 'response_body_too_large' end
-			local ok, werr = fibers.perform(sink:write_chunk_op(chunk))
-			if not ok then return nil, werr end
+			if chunk == '' then
+				-- Empty is not EOF, but an immediately-ready source must let its
+				-- producer, cancellation, and deadline fibers run before retrying.
+				runtime.yield()
+			else
+				copied = copied + #chunk
+				if copied > limit then return nil, opts.too_large_error or 'response_body_too_large' end
+				local ok, werr = fibers.perform(sink:write_chunk_op(chunk))
+				if not ok then return nil, werr end
+			end
 		end
 		if sink.finish_op then
 			local ok, ferr = fibers.perform(sink:finish_op())
@@ -104,8 +111,12 @@ function M.drain_response_op(response, opts)
 				if err then return nil, err end
 				break
 			end
-			copied = copied + #chunk
-			if copied > limit then return nil, opts.too_large_error or 'response_body_too_large' end
+			if chunk == '' then
+				runtime.yield()
+			else
+				copied = copied + #chunk
+				if copied > limit then return nil, opts.too_large_error or 'response_body_too_large' end
+			end
 		end
 		return { bytes = copied }
 	end))
@@ -123,10 +134,14 @@ function M.copy_source_to_sink_op(source, sink, opts)
 				if err then return nil, err end
 				break
 			end
-			copied = copied + #chunk
-			if copied > limit then return nil, opts.too_large_error or 'request_body_too_large' end
-			local ok, werr = fibers.perform(sink:write_chunk_op(chunk))
-			if not ok then return nil, werr end
+			if chunk == '' then
+				runtime.yield()
+			else
+				copied = copied + #chunk
+				if copied > limit then return nil, opts.too_large_error or 'request_body_too_large' end
+				local ok, werr = fibers.perform(sink:write_chunk_op(chunk))
+				if not ok then return nil, werr end
+			end
 		end
 		if sink.finish_op then
 			local ok, ferr = fibers.perform(sink:finish_op())
