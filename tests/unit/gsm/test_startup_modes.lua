@@ -587,4 +587,28 @@ function T.configuration_change_during_post_write_state_refresh_verifies_new_pol
 	end)
 end
 
+function T.sim_recovery_during_mode_change_cooldown_does_not_spin_or_lose_the_apn_retry()
+	runfibers.run(function(scope, clock)
+		local modem, state = fixture(scope, { autoconnect = true, state = 'registered' })
+		advance(clock, 2.01)
+		assert(#state.current.allowed == 3 and state.connects == 1)
+		local log = modem.svc.obs_log
+		modem.svc.obs_log = function(self, level, entry)
+			log(self, level, entry)
+			if type(entry) == 'table' and entry.what == 'autoconnect_retry' then
+				assert(state.log_counts.autoconnect_retry <= 4, 'Expired SIM retry must not spin during APN cooldown')
+			end
+		end
+		state.fail_listen = true
+		state.push('failed')
+		advance(clock, 0.01)
+		assert(state.listens == 1, 'SIM recovery must remain active during APN cooldown')
+		state.push('registered')
+		advance(clock, 20.01)
+		assert(state.connects == 1, 'The earlier SIM retry must not bypass the APN cooldown')
+		advance(clock, 338)
+		assert(state.connects == 2, 'The APN retry must wake after SIM recovery')
+	end)
+end
+
 return T
