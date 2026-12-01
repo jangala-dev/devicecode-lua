@@ -644,6 +644,7 @@ local function reduce_event(state, ev)
 	elseif ev.kind == 'config_changed' then
 		return apply_config(state, ev.raw, ev.generation)
 	elseif ev.kind == 'config_closed' then
+		state.config_source_closed = true
 		state.config_status = 'closed'
 		state.last_error = ev.err
 		return { publish = true }
@@ -679,6 +680,9 @@ local function reduce_event(state, ev)
 		state.sessions_seen = ev.version or state.sessions_seen
 		state.last_session_event = ev.last_event or ev
 		return {}
+	elseif ev.kind == 'session_model_closed' then
+		state.sessions_source_closed = true
+		return {}
 	elseif is_session_event(ev) then
 		state.last_session_event = ev
 		return { publish = true }
@@ -704,6 +708,9 @@ local function reduce_event(state, ev)
 		state.last_rejection_reason = ev.reason
 		return { publish = true }
 	elseif ev.kind == 'read_model_closed' then
+		-- Retire the closed model while its component completion is reaped. That
+		-- completion carries the failure/cancellation policy for the service.
+		state.model_source_closed = true
 		state.read_model_status = 'closed'
 		return { publish = true }
 	elseif ev.kind == 'lifecycle_publish_due' then
@@ -716,16 +723,20 @@ end
 local function next_event_op(state)
 	local arms = {
 		done = state.done_rx:recv_op(),
-		cfg = state.cfg_watch:recv_op():wrap(cfg_event_from_watch),
-		model = state.model:changed_op(state.model_seen):wrap(function (version, snapshot, err)
+	}
+	if not state.config_source_closed then
+		arms.cfg = state.cfg_watch:recv_op():wrap(cfg_event_from_watch)
+	end
+	if not state.model_source_closed then
+		arms.model = state.model:changed_op(state.model_seen):wrap(function (version, snapshot, err)
 			if version == nil then
 				return { kind = 'read_model_closed', err = err }
 			end
 			return { kind = 'read_model_changed', version = version, snapshot = snapshot }
-		end),
-	}
+		end)
+	end
 
-	if state.sessions and type(state.sessions.changed_op) == 'function' then
+	if not state.sessions_source_closed and state.sessions and type(state.sessions.changed_op) == 'function' then
 		arms.sessions = state.sessions:changed_op(state.sessions_seen or 0):wrap(function (version, snapshot, err)
 			if version == nil then
 				return { kind = 'session_model_closed', err = err }
@@ -875,6 +886,7 @@ end
 
 M._test = {
 	reduce_event = reduce_event,
+	next_event_op = next_event_op,
 	record_component_done = record_component_done,
 	apply_service_policy = apply_service_policy,
 	publish_summary = publish_summary,
