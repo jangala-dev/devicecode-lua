@@ -24,9 +24,21 @@ local function get_field(obj, key)
 	return nil
 end
 
-local function take_and_close_connection_socket(obj)
+local function close_connection_socket(obj)
 	local conn = get_field(obj, 'connection')
 	if not conn then return false, 'connection_missing' end
+
+	if get_field(conn, 'type') == 'server' and type(conn.take_socket) == 'function' then
+		-- lua-http owns HTTP/1 server connection cleanup. Its close() yields after
+		-- checking conn.socket, so taking that socket here races its later
+		-- dereference. Shut down the descriptor immediately, leaving the socket
+		-- object valid for pending reads and the server-owned close to finish.
+		local sock = get_field(conn, 'socket')
+		if sock then
+			local stopped = call('shutdown', sock)
+			if stopped then return true end
+		end
+	end
 
 	-- lua-http exposes h1 stream.connection and h1_connection:take_socket().  In
 	-- cancellation cleanup we need a transport boundary, not a graceful protocol
@@ -45,7 +57,7 @@ end
 
 function M.terminate_stream(stream, reason)
 	if not stream then return true end
-	local ok = take_and_close_connection_socket(stream)
+	local ok = close_connection_socket(stream)
 	if ok then return true end
 	ok = call('terminate', stream, reason or 'terminated')
 	if ok then return true end
@@ -78,7 +90,7 @@ end
 
 function M.terminate_request(req, reason)
 	if not req then return true end
-	local ok = take_and_close_connection_socket(req)
+	local ok = close_connection_socket(req)
 	if ok then return true end
 	ok = call('terminate', req, reason or 'terminated')
 	if ok then return true end
