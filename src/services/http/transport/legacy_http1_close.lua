@@ -6,6 +6,7 @@
 -- "legacy-http1-close" and is still admitted through services.http policy.
 
 local fibers = require 'fibers'
+local runtime = require 'fibers.runtime'
 local op = require 'fibers.op'
 local sleep = require 'fibers.sleep'
 local socket = require 'fibers.io.socket'
@@ -87,6 +88,13 @@ local function collect_request_body(args, max_bytes)
 	local out, total = {}, 0
 	local function add(chunk)
 		chunk = tostring(chunk)
+		if chunk == '' then
+			runtime.yield()
+			-- Iterator bodies do not otherwise perform Ops while collecting.
+			-- Observe request cancellation after giving the deadline a turn.
+			fibers.perform(op.always())
+			return true, nil
+		end
 		total = total + #chunk
 		if total > max_bytes then return nil, 'request_body_too_large' end
 		out[#out + 1] = chunk
@@ -187,6 +195,7 @@ end
 local function read_some_bounded(stream, want)
 	local chunk, err = fibers.perform(stream:read_some_op(want))
 	if err then return nil, err end
+	if chunk == '' then runtime.yield() end
 	return chunk, nil
 end
 
