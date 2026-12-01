@@ -605,8 +605,8 @@ local function reduce_event(self, ev)
 	end
 
 	if ev.kind == 'config_watch_closed' then
-		update_model_state(self, 'degraded', 'config_watch_closed')
-		return
+		update_model_state(self, 'failed', 'config_watch_closed')
+		error('update config watch closed: ' .. tostring(ev.err or 'closed'), 0)
 	end
 
 	if ev.kind == 'config_replay_done' then
@@ -640,6 +640,7 @@ local function reduce_event(self, ev)
 		-- not spin on an already-closed changed_op() and starve manager/dependency
 		-- events.
 		if self._suppress_dependents_reason or reason == 'job_store_unavailable' then
+			self._jobs_seen = nil
 			return
 		end
 
@@ -660,8 +661,8 @@ local function reduce_event(self, ev)
 	end
 
 	if ev.kind == 'manager_closed' then
-		update_model_state(self, 'degraded', 'manager_closed')
-		return
+		update_model_state(self, 'failed', 'manager_closed')
+		error('update manager source closed: ' .. tostring(ev.reason or 'closed'), 0)
 	end
 
 	if ev.kind == 'manager_request' then
