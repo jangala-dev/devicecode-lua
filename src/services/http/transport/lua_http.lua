@@ -548,6 +548,8 @@ function Listener:run()
 			self:terminate(err or 'lua-http server pump failed')
 			return nil, err
 		end
+		-- The server can keep reporting an already-due timeout after a step.
+		runtime.yield()
 	end
 	return true, nil
 end
