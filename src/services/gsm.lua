@@ -2292,7 +2292,10 @@ function GsmModem:_autoconnect_loop()
 			can_act = backoff == math.huge or fibers.now() >= backoff
 		end
 		if current_state == STATE_CONNECTED then mode_change_backoff = 0 end
-		if current_state == 'registered' and fibers.now() < mode_change_backoff then can_act = false end
+		if current_state == 'registered' and fibers.now() < mode_change_backoff then
+			can_act = false
+			backoff = mode_change_backoff
+		end
 		local startup_blocked = modes_pending and self.mode_startup
 			and (not self.mode_startup.complete or self.mode_startup.initial_pending)
 			and (current_state == 'disabled' or current_state == 'registered')
