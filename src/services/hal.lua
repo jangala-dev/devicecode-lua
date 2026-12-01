@@ -1551,6 +1551,7 @@ function HalService.start(conn, opts)
 		elseif source == 'device_event' then
 			on_device_event(a)
 		elseif source == 'config' then
+			if a == nil then error('hal config subscription closed: ' .. tostring(b or 'closed'), 0) end
 			on_config_message(a)
 		elseif source == 'config_result' then
 			finish_config_result(a)
