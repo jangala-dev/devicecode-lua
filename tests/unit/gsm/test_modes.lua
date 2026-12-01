@@ -46,31 +46,50 @@ function T.same_allowed_generations_with_different_preference_is_rejected()
 	assert(modes.select(pair('4g', { '3g' }), { pair('4g', allowed) }) == nil)
 end
 
-function T.single_generation_without_explicit_preference_requires_an_exact_match()
+function T.single_generation_accepts_equivalent_preference_but_never_changes_the_mask()
 	local request = pair('5g', { '4g', '5g' })
 	local automatic = pair('none', { '4g', '5g' })
 	local single = pair('none', { '5g' })
 	assert(modes.select(request, { automatic, single }) == nil)
-	assert(modes.select(pair('5g', { '5g' }), { single }) == nil)
+	selected(pair('5g', { '5g' }), { single }, single)
 	assert(modes.select(request, { automatic, pair('4g', { '4g', '5g' }) }) == nil)
 	selected(pair('none', { '5g' }), { automatic, single }, single)
 end
 
 function T.config_inherits_fields_but_replaces_allowed_list_without_mutation()
 	local cfg = { modems = {
-		default = { cellular_modes = pair('4g', { '2g', '3g', '4g' }) },
+		default = { cellular_modes = { preferred = '4g', allowed = { '2g', '3g', '4g' }, startup_timeout_s = 60 } },
 		known = { { imei = 'one', cellular_modes = { allowed = { '4g' } } },
-			{ imei = 'two', cellular_modes = { preferred = '3g' } } },
+			{ imei = 'two', cellular_modes = { preferred = '3g', startup_timeout_s = 30 } } },
 	} }
 	local one = gsm._test.get_modem_config(cfg, 'one', '')
 	assert(one.cellular_modes.preferred == '4g' and #one.cellular_modes.allowed == 1)
+	assert(one.cellular_modes.startup_timeout_s == 60)
 	one.cellular_modes.allowed[1] = '5g'
 	local two = gsm._test.get_modem_config(cfg, 'two', '')
 	assert(two.cellular_modes.preferred == '3g' and #two.cellular_modes.allowed == 3)
+	assert(two.cellular_modes.startup_timeout_s == 30)
 	local unknown = gsm._test.get_modem_config(cfg, 'other', '')
 	unknown.cellular_modes.allowed[1] = '5g'
 	assert(cfg.modems.default.cellular_modes.allowed[1] == '2g')
 	assert(cfg.modems.known[1].cellular_modes.allowed[1] == '4g')
+end
+
+function T.initial_search_band_validates_and_inherits_per_modem()
+	local cfg = { schema = 'devicecode.config/gsm/1', modems = {
+		default = { init_search_band = '4g' },
+		known = { { imei = 'one', init_search_band = false }, { imei = 'two', init_search_band = '3g' } },
+	} }
+	local normalized, err = gsm._test.normalize_config(cfg)
+	assert(err == '', err)
+	assert(gsm._test.get_modem_config(normalized, 'one', '').init_search_band == false)
+	assert(gsm._test.get_modem_config(normalized, 'two', '').init_search_band == '3g')
+	assert(gsm._test.get_modem_config(normalized, 'unknown', '').init_search_band == '4g')
+	for _, invalid in ipairs({ true, 4, 'LTE', {} }) do
+		cfg.modems.known[1].init_search_band = invalid
+		local _, reason = gsm._test.normalize_config(cfg)
+		assert(reason:find('init_search_band', 1, true))
+	end
 end
 
 local function modem_fixture(request, current, supported)
@@ -122,7 +141,7 @@ end
 function T.invalid_and_unsupported_settings_leave_modes_unchanged()
 	run_virtual_fibers.run_auto(function()
 		for _, request in ipairs({ false, {}, { preferred = 'lte', allowed = { '4g' } },
-			{ preferred = '4g', allowed = {} }, pair('5g', { '5g' }),
+			{ preferred = '4g', allowed = {} }, pair('2g', { '2g' }),
 			pair('4g', { '3g', '4g' }), pair('none', { '3g', '4g' }), pair('4g', { '3g' }) }) do
 			local current = pair('none', { '3g', '4g' })
 			local modem, state = modem_fixture(request, current,
@@ -151,6 +170,9 @@ end
 local function loop_fixture(scope, autoconnect)
 	local target = pair('4g', { '4g' })
 	local modem, state = modem_fixture(target, pair('none', { '3g', '4g' }), { target })
+	-- These loop tests cover runtime policy updates and APN cooldowns after
+	-- initial acquisition. Startup ordering/failures have their own fixture.
+	modem.mode_startup = { complete = true }
 	modem.cfg.autoconnect = autoconnect
 	local events = channel.new(8)
 	local connections = channel.new(8)

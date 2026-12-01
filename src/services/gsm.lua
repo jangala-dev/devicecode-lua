@@ -46,6 +46,7 @@ local APN_IMPORT_READ_TIMEOUT = 5
 local APN_IMPORT_MAX_RETRY_S = 16
 local APN_IMPORT_GIVE_UP_S = 60
 local DEFAULT_RETRY_TIMEOUT = 20
+local DEFAULT_STARTUP_MODES_TIMEOUT = 60
 local DEFAULT_METRICS_INTERVAL = 120
 local DEFAULT_SIGNAL_FREQ = 5
 ---@alias GsmPdpType 'IP'|'IPV4V6'|'IPV6'
@@ -513,6 +514,8 @@ end
 ---@field id_field 'imei'|'device'|nil
 ---@field imei string|number|nil
 ---@field device string?
+---@field init_search_band '2g'|'3g'|'4g'|'5g'|false|nil
+---@field cellular_modes { preferred: string, allowed: string[], startup_timeout_s: number? }?
 
 ---@class GsmConfig
 ---@field schema string?
@@ -545,18 +548,22 @@ local function normalize_config(cfg)
 	---@param modem_cfg table<string, any>
 	---@param path string
 	---@return string error
-	local function validate_pdp_type(modem_cfg, path)
+	local function validate_modem_config(modem_cfg, path)
 		local pdp_type = rawget(modem_cfg, 'pdp_type')
 		if pdp_type ~= nil and (type(pdp_type) ~= 'string' or not VALID_PDP_TYPES[pdp_type]) then
 			return path .. ".pdp_type must be IP, IPV4V6 or IPV6"
 		end
+		local band = rawget(modem_cfg, 'init_search_band')
+		if band ~= nil and band ~= false and band ~= '2g' and band ~= '3g' and band ~= '4g' and band ~= '5g' then
+			return path .. '.init_search_band must be 2g, 3g, 4g, 5g or false'
+		end
 		return ""
 	end
-	local pdp_err = validate_pdp_type(modems_default, 'config.modems.default')
+	local pdp_err = validate_modem_config(modems_default, 'config.modems.default')
 	if pdp_err ~= "" then return {}, pdp_err end
 	for index, entry in ipairs(modems_known or {}) do
 		if is_plain_table(entry) then
-			pdp_err = validate_pdp_type(entry, 'config.modems.known[' .. index .. ']')
+			pdp_err = validate_modem_config(entry, 'config.modems.known[' .. index .. ']')
 			if pdp_err ~= "" then return {}, pdp_err end
 		end
 	end
@@ -1907,6 +1914,9 @@ function GsmModem:_apn_connect()
 
 	-- Iterate through ranked APNs
 	for _, ranking in ipairs(rankings) do
+		-- Let the control loop expand modes between attempts; do not cancel an
+		-- in-flight modem operation when the startup window expires.
+		if self:_expire_startup_modes() then return nil, 'startup_modes_timeout', 0 end
 		if ranking.rank > rank_cutoff then break end
 
 		local apn_table = ranked_apns[ranking.name]
@@ -1981,15 +1991,47 @@ function GsmModem:_apn_connect()
 	return nil, "no apn connected", DEFAULT_RETRY_TIMEOUT
 end
 
+function GsmModem:_finish_startup_modes(reason)
+	local startup = self.mode_startup
+	if not startup then
+		self.mode_startup = { complete = true }
+		return false
+	end
+	if startup.complete then return false end
+	startup.complete = true
+	self.svc:obs_log('info', { what = 'cellular_modes_startup_finished', modem = self.name, reason = reason,
+		include_event_time = true, summary = modem_label(self) .. ' reason=' .. reason })
+	return true
+end
+
+function GsmModem:_expire_startup_modes()
+	local startup = self.mode_startup
+	if startup and not startup.complete and fibers.now() >= startup.deadline then
+		return self:_finish_startup_modes('timeout')
+	end
+	return false
+end
+
 -- Returns whether this configuration is settled and whether a write was attempted.
 -- Only transient I/O/apply failures are retried; policy failures wait for new config.
 function GsmModem:_reconcile_modes()
-	local request = self.cfg.cellular_modes
+	local config = self.cfg
+	local config_request = config.cellular_modes
+	local initial_band = config.init_search_band
+	if not initial_band and self.mode_startup then self:_finish_startup_modes('configuration_removed') end
+	local request = config_request
+	if request == nil and self.mode_startup and self.mode_startup.restore then
+		-- Removing config must not leave our temporary startup restriction behind.
+		request = self.mode_startup.restore
+		self:_finish_startup_modes('configuration_removed')
+	end
 	if request == nil then return true, false end
 	local function log(level, what, selected, reason)
 		self.svc:obs_log(level, {
 			what = what, modem = self.name, requested = request,
-			selected = selected, reason = reason,
+			selected = selected, reason = reason, include_event_time = true,
+			summary = string.format('%s allowed=%s preferred=%s reason=%s', modem_label(self),
+				selected and table.concat(selected.allowed, ',') or '-', selected and selected.preferred or '-', reason or '-'),
 		})
 	end
 	local wanted, validation_err
@@ -2002,7 +2044,24 @@ function GsmModem:_reconcile_modes()
 		log('warn', 'cellular_modes_invalid', nil, validation_err)
 		return true, false
 	end
+	local timeout = request.startup_timeout_s
+	if timeout == nil then timeout = DEFAULT_STARTUP_MODES_TIMEOUT end
+	if type(timeout) ~= 'number' or timeout ~= timeout or timeout < 0 or timeout == math.huge then
+		log('warn', 'cellular_modes_invalid', nil, 'startup_timeout_s must be a finite nonnegative number')
+		return true, false
+	end
+	-- Keep this lifecycle on the modem object: config replays and ordinary
+	-- reconnects must not restart the initial acquisition window.
+	if not self.mode_startup then
+		self.mode_startup = { complete = not initial_band or timeout == 0 or #wanted.allowed == 1,
+			initial_pending = true,
+			deadline = fibers.now() + timeout }
+	end
+	if timeout == 0 then self:_finish_startup_modes('disabled') end
+	if self.current_state == STATE_CONNECTED then self:_finish_startup_modes('connected') end
+	self:_expire_startup_modes()
 	local supported, read_err = modem_get_field(self.cap, 'supported_modes', REQUEST_TIMEOUT, 0)
+	if self.cfg ~= config then return false, false end
 	if read_err ~= '' then
 		log('warn', 'cellular_modes_read_failed', nil, read_err)
 		return false, false
@@ -2012,12 +2071,37 @@ function GsmModem:_reconcile_modes()
 		log('warn', 'cellular_modes_unsupported', nil, reason)
 		return true, false
 	end
+	local normal = selected
+	local startup = self.mode_startup
+	if not startup.complete then
+		selected, reason = cellular_modes.startup(wanted, supported, initial_band)
+		if not selected then
+			log('warn', 'cellular_modes_startup_unsupported', nil, reason)
+			self:_finish_startup_modes('unsupported')
+			selected = normal
+		else
+			startup.restore = normal
+		end
+	end
 	local current, current_err = modem_get_field(self.cap, 'current_modes', REQUEST_TIMEOUT, 0)
+	if self.cfg ~= config then return false, false end
 	if current_err ~= '' then
 		log('warn', 'cellular_modes_read_failed', selected, current_err)
 		return false, false
 	end
-	if mode_values.equal(current, selected) then return true, false end
+	-- Reads may yield past the deadline. Never apply an expired restriction.
+	if self:_expire_startup_modes() then selected = normal end
+	local function settled()
+		startup.initial_pending = false
+		if not startup.complete and not startup.announced then
+			startup.announced = true
+			log('info', 'cellular_modes_startup_started', selected, 'initial_search')
+		end
+		if startup.complete then startup.restore = nil end
+		return true
+	end
+	if mode_values.equal(current, selected) then return settled(), false end
+	if not startup.complete then startup.initial_pending = true end
 	local opts, opts_err = cap_sdk.args.new.ModemSetModesOpts(selected.preferred, selected.allowed)
 	if not opts then
 		log('warn', 'cellular_modes_invalid', selected, opts_err)
@@ -2029,13 +2113,14 @@ function GsmModem:_reconcile_modes()
 		return false, true
 	end
 	current, current_err = modem_get_field(self.cap, 'current_modes', REQUEST_TIMEOUT, 0)
+	if self.cfg ~= config then return false, true end
 	if current_err ~= '' or not mode_values.equal(current, selected) then
 		log('warn', 'cellular_modes_verify_failed', selected,
 			current_err ~= '' and current_err or 'current modes differ from selected modes')
 		return false, true
 	end
 	log('info', 'cellular_modes_applied', selected, reason)
-	return true, true
+	return settled(), true
 end
 
 local MODE_CONFIG_STATES = {
@@ -2065,13 +2150,19 @@ function GsmModem:_autoconnect_loop()
 	local modes_refresh = false
 
 	while true do
+		local startup = self.mode_startup
+		local startup_waiting = modes_pending and startup and (not startup.complete or startup.initial_pending)
+			and (current_state == 'disabled' or current_state == 'registered')
 		local which, msg_or_ver = perform(op.named_choice({
 			state = state_sub:recv_op(),
 			sim = sim_state_sub:recv_op(),
-			backoff = sleep.sleep_op(not modes_refresh and math.max(0, backoff - fibers.now()) or math.huge),
+			backoff = sleep.sleep_op(not modes_refresh and not startup_waiting
+				and math.max(0, backoff - fibers.now()) or math.huge),
 			config = self.config_pulse:changed_op(seen),
 			modes_retry = sleep.sleep_op(modes_pending and (MODE_CONFIG_STATES[current_state] or modes_refresh)
 				and math.max(0, modes_retry_at - fibers.now()) or math.huge),
+			startup_timeout = sleep.sleep_op(startup and not startup.complete
+				and math.max(0, startup.deadline - fibers.now()) or math.huge),
 		}))
 
 		if which == 'config' then
@@ -2149,6 +2240,12 @@ function GsmModem:_autoconnect_loop()
 				modes_retry_at = fibers.now() + DEFAULT_RETRY_TIMEOUT
 			end
 		end
+		if self:_expire_startup_modes() then modes_pending, modes_retry_at = true, 0 end
+		if current_state == STATE_CONNECTED and self:_finish_startup_modes('connected') then
+			modes_pending, modes_retry_at = true, 0
+		end
+		local startup_was_pending = modes_pending and self.mode_startup
+			and (not self.mode_startup.complete or self.mode_startup.initial_pending)
 		if modes_pending and not modes_refresh and MODE_CONFIG_STATES[current_state]
 			and fibers.now() >= modes_retry_at then
 			local settled, wrote = self:_reconcile_modes()
@@ -2165,15 +2262,23 @@ function GsmModem:_autoconnect_loop()
 					modes_refresh = true
 					self.svc:obs_log('warn', { what = 'cellular_modes_state_refresh_failed',
 						modem = self.name, err = fresh_err })
+				elseif current_state == STATE_CONNECTED and self:_finish_startup_modes('connected') then
+					modes_pending, modes_retry_at = true, 0
 				end
 			end
 		end
 
 		-- State-read recovery must resume autoconnect without requiring another event,
 		-- while preserving any APN backoff that has not expired.
-		local can_act = which ~= 'modes_retry'
-		if recovered_modes_state then can_act = backoff == math.huge or fibers.now() >= backoff end
-		if current_state and self.cfg.autoconnect and not modes_refresh and can_act then
+		local can_act = which ~= 'modes_retry' and which ~= 'startup_timeout'
+		if recovered_modes_state or (which == 'modes_retry' and startup_was_pending and not modes_pending)
+			or which == 'startup_timeout' then
+			can_act = backoff == math.huge or fibers.now() >= backoff
+		end
+		local startup_blocked = modes_pending and self.mode_startup
+			and (not self.mode_startup.complete or self.mode_startup.initial_pending)
+			and (current_state == 'disabled' or current_state == 'registered')
+		if current_state and self.cfg.autoconnect and not modes_refresh and not startup_blocked and can_act then
 			local err, retry_timeout
 
 			if current_state == 'disabled' and not self.pdp_restart_waiting then
@@ -2189,6 +2294,12 @@ function GsmModem:_autoconnect_loop()
 				end
 				err = pdp_err
 				if restarted then
+					modes_pending, modes_retry_at = true, 0
+					-- Reset can discard any verified mask, including singleton and
+					-- full policies whose temporary startup window has already ended.
+					if self.mode_startup then
+						self.mode_startup.initial_pending = true
+					end
 					retry_timeout = 0 -- Re-read configuration on the next disabled pass.
 				elseif pdp_err == "" and current_state == 'disabled' and self.cfg.autoconnect
 					and (not enable_decision or enable_decision.proceed)
@@ -2211,6 +2322,10 @@ function GsmModem:_autoconnect_loop()
 				end
 				err = err_inner
 				retry_timeout = retry_inner
+				if err_inner == 'startup_modes_timeout' then modes_pending, modes_retry_at = true, 0 end
+			end
+			if current_state == STATE_CONNECTED and self:_finish_startup_modes('connected') then
+				modes_pending, modes_retry_at = true, 0
 			end
 
 			local connection_changed = (connected and current_state ~= STATE_CONNECTED)
