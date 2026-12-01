@@ -497,4 +497,94 @@ function T.pdp_restart_invalidates_verification_for_singleton_and_zero_timeout_p
 	end
 end
 
+local function capture_enable_modes(modem, state)
+	local enabled, call = {}, modem.cap.call_control_op
+	modem.cap.call_control_op = function(self, method, args)
+		if method == 'enable' then enabled[#enabled + 1] = pair(state.current.preferred, state.current.allowed) end
+		return call(self, method, args)
+	end
+	return enabled
+end
+
+function T.expiry_during_a_mode_write_expands_before_enable()
+	runfibers.run(function(scope, clock)
+		local modem, state = fixture(scope)
+		modem.mode_startup = nil
+		state.current = pair('5g', { '3g', '4g', '5g' })
+		local enabled = capture_enable_modes(modem, state)
+		state.on_write = function()
+			state.on_write = nil
+			clock:advance(3)
+			harness.flush_ticks(1)
+		end
+		modem:apply_config({ init_search_band = '4g', autoconnect = true, cellular_modes = modem.cfg.cellular_modes })
+		advance(clock, 0.01)
+		assert(#enabled > 0, 'Expired acquisition must still progress to enable')
+		for _, modes_at_enable in ipairs(enabled) do
+			assert(#modes_at_enable.allowed == 3, 'Expired restriction must expand before any enable RPC')
+		end
+	end)
+end
+
+function T.expiry_during_post_write_state_refresh_expands_before_enable()
+	runfibers.run(function(scope, clock)
+		local modem, state = fixture(scope)
+		modem.mode_startup = nil
+		state.current = pair('5g', { '3g', '4g', '5g' })
+		local enabled = capture_enable_modes(modem, state)
+		state.on_get = function(field)
+			if field ~= 'modem_state' then return end
+			state.on_get = nil
+			clock:advance(3)
+			harness.flush_ticks(1)
+		end
+		modem:apply_config({ init_search_band = '4g', autoconnect = true, cellular_modes = modem.cfg.cellular_modes })
+		advance(clock, 0.01)
+		assert(#enabled > 0)
+		for _, modes_at_enable in ipairs(enabled) do
+			assert(#modes_at_enable.allowed == 3, 'Expiry during state refresh must expand before enable')
+		end
+	end)
+end
+
+function T.expansion_registration_events_preserve_the_apn_cooldown()
+	runfibers.run(function(scope, clock)
+		local _, state = fixture(scope, { autoconnect = true, state = 'registered' })
+		assert(state.connects == 1)
+		state.on_write = function()
+			state.on_write = nil
+			state.push('searching')
+			state.push('registered')
+		end
+		advance(clock, 2.01)
+		assert(#state.current.allowed == 3, 'Expansion must complete during the APN cooldown')
+		assert(state.connects == 1, 'Expansion registration events must not trigger an early APN retry')
+		advance(clock, 358)
+		assert(state.connects == 2, 'The original APN retry deadline must remain live')
+	end)
+end
+
+function T.configuration_change_during_post_write_state_refresh_verifies_new_policy_before_enable()
+	runfibers.run(function(scope, clock)
+		local modem, state = fixture(scope)
+		state.supported[#state.supported + 1] = pair('none', { '5g' })
+		modem.mode_startup = nil
+		state.current = pair('5g', { '3g', '4g', '5g' })
+		local enabled = capture_enable_modes(modem, state)
+		state.on_get = function(field)
+			if field ~= 'modem_state' then return end
+			state.on_get = nil
+			modem:apply_config({ init_search_band = '4g', autoconnect = true,
+				cellular_modes = pair('5g', { '5g' }) })
+		end
+		modem:apply_config({ init_search_band = '4g', autoconnect = true, cellular_modes = modem.cfg.cellular_modes })
+		advance(clock, 0.01)
+		assert(#enabled > 0)
+		for _, modes_at_enable in ipairs(enabled) do
+			assert(#modes_at_enable.allowed == 1 and modes_at_enable.allowed[1] == '5g',
+				'Post-write configuration change must be verified before any enable RPC')
+		end
+	end)
+end
+
 return T

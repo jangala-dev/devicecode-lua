@@ -2148,6 +2148,7 @@ function GsmModem:_autoconnect_loop()
 	local modes_pending = true
 	local modes_retry_at = 0
 	local modes_refresh = false
+	local mode_change_backoff = 0
 
 	while true do
 		local startup = self.mode_startup
@@ -2172,6 +2173,7 @@ function GsmModem:_autoconnect_loop()
 			end
 			seen = msg_or_ver
 			backoff = math.huge
+			mode_change_backoff = 0
 			modes_pending, modes_retry_at = true, 0
 		elseif which == 'state' then
 			local msg = msg_or_ver
@@ -2248,10 +2250,14 @@ function GsmModem:_autoconnect_loop()
 			and (not self.mode_startup.complete or self.mode_startup.initial_pending)
 		if modes_pending and not modes_refresh and MODE_CONFIG_STATES[current_state]
 			and fibers.now() >= modes_retry_at then
+			local config = self.cfg
 			local settled, wrote = self:_reconcile_modes()
 			modes_pending = not settled
 			modes_retry_at = fibers.now() + DEFAULT_RETRY_TIMEOUT
 			if wrote then
+				-- Registration events caused by our mode writes must preserve an
+				-- outstanding APN retry deadline as well as the timeout event itself.
+				if backoff ~= math.huge then mode_change_backoff = math.max(mode_change_backoff, backoff) end
 				-- A mode change may have deregistered the modem during the RPC.
 				local fresh, fresh_err = modem_get_field(self.cap, 'modem_state', REQUEST_TIMEOUT, 0)
 				current_state = fresh_err == '' and fresh or nil
@@ -2266,6 +2272,16 @@ function GsmModem:_autoconnect_loop()
 					modes_pending, modes_retry_at = true, 0
 				end
 			end
+			if self.cfg ~= config then
+				modes_pending, modes_retry_at = true, 0
+				if self.mode_startup then self.mode_startup.initial_pending = true end
+			end
+		end
+		-- Writes, verification and the state refresh can yield past the deadline.
+		-- Keep acquisition gated until the resulting full policy is verified.
+		if self:_expire_startup_modes() then
+			modes_pending, modes_retry_at = true, 0
+			self.mode_startup.initial_pending = true
 		end
 
 		-- State-read recovery must resume autoconnect without requiring another event,
@@ -2275,6 +2291,8 @@ function GsmModem:_autoconnect_loop()
 			or which == 'startup_timeout' then
 			can_act = backoff == math.huge or fibers.now() >= backoff
 		end
+		if current_state == STATE_CONNECTED then mode_change_backoff = 0 end
+		if current_state == 'registered' and fibers.now() < mode_change_backoff then can_act = false end
 		local startup_blocked = modes_pending and self.mode_startup
 			and (not self.mode_startup.complete or self.mode_startup.initial_pending)
 			and (current_state == 'disabled' or current_state == 'registered')
@@ -2352,6 +2370,7 @@ function GsmModem:_autoconnect_loop()
 					})
 			else
 				backoff = retry_timeout or math.huge
+				if mode_change_backoff > fibers.now() then backoff = math.min(backoff, mode_change_backoff) end
 			end
 		end
 	end
