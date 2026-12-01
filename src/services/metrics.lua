@@ -637,11 +637,13 @@ local function main()
 			send_pending_crash()
 		elseif which == 'metric' then
 			local msg = a
+			if msg == nil then error('metrics metric subscription closed', 0) end
 			if msg then
 				handle_metric(msg)
 			end
 		elseif which == 'timesync' then
 			local msg = a
+			if msg == nil then error('metrics timesync subscription closed', 0) end
 			if msg then
 				local first_sync = handle_time_sync(msg.payload)
 				if first_sync and State.publish_period then
