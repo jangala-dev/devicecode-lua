@@ -394,7 +394,7 @@ function M.test_multiple_concurrent_run_ops_are_completed_by_one_pump()
 		assert(scope:spawn(function () a = fibers.perform(drv:run_op('a', function () return 'A' end)) end))
 		assert(scope:spawn(function () b = fibers.perform(drv:run_op('b', function () return 'B' end)) end))
 
-		for _ = 1, 5 do yield_once() end
+		yield_until(function () return a ~= nil and b ~= nil end, 'both run_ops should complete')
 		eq(a, 'A')
 		eq(b, 'B')
 		ok(ctl.steps >= 2, 'pump should step enough to complete queued jobs')

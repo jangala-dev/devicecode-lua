@@ -527,6 +527,9 @@ function Driver:run()
 			self:terminate(err or 'cqueues pump failed')
 			return nil, err
 		end
+		-- A due cqueues timeout can stay immediately ready without progress.
+		-- Give other fibers a turn even when stepping did not suspend.
+		runtime.yield()
 	end
 	return true, nil
 end
