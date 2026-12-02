@@ -147,6 +147,51 @@ function T.ui_logs_endpoint_can_request_boot_buffer()
 	end)
 end
 
+function T.ui_logs_explicit_debug_query_returns_gsm_benchmark_evidence_from_both_buffers()
+	run_fibers.run_auto(function(scope)
+		local b = busmod.new()
+		local monitor_conn = b:connect({ origin_base = { service = 'monitor' } })
+		local app_conn = b:connect({ origin_base = { service = 'app' } })
+		local ui_conn = b:connect({ origin_base = { service = 'ui' } })
+		assert(scope:spawn(function() monitor.start(monitor_conn, { env = 'test' }) end))
+		probe.wait_retained_payload(ui_conn, { 'cap', 'monitor', 'main' }, { timeout = 0.5 })
+		publish_log(app_conn, 'gsm', 'debug', 'apn_connect_attempt')
+		publish_log(app_conn, 'gsm', 'debug', 'apn_cache_persisted')
+		publish_log(app_conn, 'other', 'debug', 'other_service')
+		probe.wait_until(function()
+			local rep = ui_conn:call(monitor_rpc('query-logs'), { service = 'gsm', min_level = 'debug' }, { timeout = 0.05 })
+			return rep and rep.count == 2
+		end, { timeout = 0.8, interval = 0.01 })
+		local function query(path)
+			local ctx = fake_ctx('GET', path)
+			local result = request.run(scope, ctx, { conn = ui_conn,
+				encode_json = function(value) return assert(cjson.encode(value)) end })
+			assert_eq(result.status, 'ok')
+			return assert(cjson.decode(ctx.replies[1].body))
+		end
+		for _, suffix in ipairs({ '', '&boot=true' }) do
+			local response = query('/api/logs?min_level=debug&service=gsm' .. suffix)
+			assert_eq(#response.records, 2, 'Explicit debug query must include only GSM evidence')
+			local found = {}
+			for _, rec in ipairs(response.records) do found[rec.what] = true end
+			assert_true(found.apn_connect_attempt and found.apn_cache_persisted)
+		end
+		local default = query('/api/logs')
+		for _, rec in ipairs(default.records) do assert_true(rec.level ~= 'debug', 'Default level remains info') end
+	end)
+end
+
+function T.ui_logs_rejects_invalid_level_and_service_before_monitor_call()
+	run_fibers.run_auto(function(scope)
+		for _, path in ipairs({ '/api/logs?min_level=bogus', '/api/logs?service=bad/name' }) do
+			local ctx = fake_ctx('GET', path)
+			request.run(scope, ctx, { conn = { call_op = function() error('Invalid query reached monitor') end },
+				encode_json = function(value) return assert(cjson.encode(value)) end })
+			assert_eq(ctx.replies[1].status, 400)
+		end
+	end)
+end
+
 function T.monitor_profile_endpoint_changes_profile_through_ui_route()
 	run_fibers.run_auto(function (scope)
 		local b = busmod.new()

@@ -37,6 +37,8 @@ local cellular_modes = require 'services.gsm.modes'
 local mode_values = require 'services.hal.types.modem_modes'
 local apn_store_control = require 'services.gsm.apn_store_control_store'
 local apn_legacy_import = require 'services.gsm.apn_legacy_import'
+local apn_cache_model = require 'services.gsm.apn_cache'
+local apn_cache_store = require 'services.gsm.apn_cache_store'
 local tablex = require 'shared.table'
 
 local copy = tablex.deep_copy
@@ -508,6 +510,7 @@ end
 ---@field signal_freq number?
 ---@field metrics_interval number?
 ---@field apn_rank_cutoff number?
+---@field apn_cache boolean? Defaults to true; false disables lookup and learning for this modem.
 ---@field roaming_allow boolean?
 ---@field name string?
 ---@field id_field 'imei'|'device'|nil
@@ -545,18 +548,22 @@ local function normalize_config(cfg)
 	---@param modem_cfg table<string, any>
 	---@param path string
 	---@return string error
-	local function validate_pdp_type(modem_cfg, path)
+	local function validate_modem(modem_cfg, path)
+		local apn_cache = rawget(modem_cfg, 'apn_cache')
+		if apn_cache ~= nil and type(apn_cache) ~= 'boolean' then
+			return path .. ".apn_cache must be a boolean"
+		end
 		local pdp_type = rawget(modem_cfg, 'pdp_type')
 		if pdp_type ~= nil and (type(pdp_type) ~= 'string' or not VALID_PDP_TYPES[pdp_type]) then
 			return path .. ".pdp_type must be IP, IPV4V6 or IPV6"
 		end
 		return ""
 	end
-	local pdp_err = validate_pdp_type(modems_default, 'config.modems.default')
+	local pdp_err = validate_modem(modems_default, 'config.modems.default')
 	if pdp_err ~= "" then return {}, pdp_err end
 	for index, entry in ipairs(modems_known or {}) do
 		if is_plain_table(entry) then
-			pdp_err = validate_pdp_type(entry, 'config.modems.known[' .. index .. ']')
+			pdp_err = validate_modem(entry, 'config.modems.known[' .. index .. ']')
 			if pdp_err ~= "" then return {}, pdp_err end
 		end
 	end
@@ -1082,6 +1089,7 @@ end
 ---@param name string?
 ---@return nil
 function GsmModem:apply_config(cfg, name)
+	self.pending_apn_success = nil
 	self.cfg = cfg or {}
 	if name and name ~= "" then
 		self.name = name
@@ -1141,6 +1149,10 @@ function GsmModem:_sync_sim_fields()
 end
 
 function GsmModem:_accept_card_state(state, observed_at)
+	if state == 'disabled' or state == 'failed' or state == 'locked' then
+		self.apn_identity_generation = (self.apn_identity_generation or 0) + 1
+		self.pending_apn_success = nil
+	end
 	observed_at = observed_at or fibers.now()
 	self:_observe_info_field('modem_state', normalize_optional_string(state), observed_at)
 	-- Lock details from an earlier state must not survive a lifecycle change.
@@ -1150,6 +1162,8 @@ function GsmModem:_accept_card_state(state, observed_at)
 end
 
 function GsmModem:_accept_sim_state(value, observed_at)
+	self.apn_identity_generation = (self.apn_identity_generation or 0) + 1
+	self.pending_apn_success = nil
 	observed_at = observed_at or fibers.now()
 	local sim = sim_payload_from_value(value, self.sim_lock, self.sim_lock_retries, self.modem_state)
 	local presence = sim.present == false and 'absent' or (sim.present == true and 'present' or nil)
@@ -1294,6 +1308,11 @@ function GsmModem:_accept_info_snapshot(snapshot)
 	)
 	if not values then return false, err end
 
+	local previous_iccid = self.info_values and self.info_values.iccid
+	if previous_iccid and previous_iccid ~= values.iccid then
+		self.apn_identity_generation = (self.apn_identity_generation or 0) + 1
+		self.pending_apn_success = nil
+	end
 	self.info_values = values
 	self.info_observed_at = observed_at
 	self:_queue_pdp_iccid(values.iccid)
@@ -1841,11 +1860,36 @@ function GsmModem:_configure_pdp()
 	return done(restarted, episode_err, next_state)
 end
 
+-- Only confirmed connected state can teach the cache. Pending attempts carry
+-- the SIM/config generation they were selected under, so late completions from
+-- removed SIMs or superseded configuration cannot create a preference.
+function GsmModem:_remember_successful_apn()
+	local pending = self.pending_apn_success
+	self.pending_apn_success = nil
+	if not pending or self.current_state ~= STATE_CONNECTED or self.cfg.apn_cache == false then return end
+	if pending.cfg ~= self.cfg or pending.custom ~= self.svc.custom_apns
+		or pending.generation ~= (self.apn_identity_generation or 0)
+		or pending.cache ~= self.svc.successful_apn_cache then return end
+	local iccid = self.info_values and self.info_values.iccid
+	if iccid ~= nil and iccid ~= pending.context.iccid then return end
+	pending.cache:remember(pending.context, pending.ranking, { apn = pending.apn })
+	self.svc:obs_log('debug', { what = 'apn_cache_recorded', modem = self.name, apn = pending.ranking.name,
+		rank = pending.ranking.rank, version = pending.cache.version, persisted = pending.cache.loaded == true
+			and pending.cache.persisted_version == pending.cache.version })
+end
+
 ---@return table<string, string|number|boolean>? apn
 ---@return string error
 ---@return number? retry_timeout
 ---@return ModemState? next_state
 function GsmModem:_apn_connect()
+	local identity_generation = self.apn_identity_generation or 0
+	local selection_cfg, selection_custom = self.cfg, self.svc and self.svc.custom_apns
+	self.pending_apn_success = nil
+	local function selection_current()
+		return self.cfg == selection_cfg and self.svc.custom_apns == selection_custom
+			and identity_generation == (self.apn_identity_generation or 0)
+	end
 	-- Fetch network/SIM identifiers from HAL
 	local mcc, mcc_err = modem_get_field(self.cap, 'mcc', REQUEST_TIMEOUT)
 	if mcc_err ~= "" then
@@ -1893,6 +1937,20 @@ function GsmModem:_apn_connect()
 	-- Get ranked APNs
 	local rank_cutoff = tonumber(self.cfg.apn_rank_cutoff) or 4
 	local ranked_apns, rankings = apns.get_ranked_apns(mcc, mnc, imsi, spn, gid1, self.svc and self.svc.custom_apns)
+	local cache = self.cfg.apn_cache ~= false and self.svc and self.svc.successful_apn_cache
+	local cache_context
+	if cache then
+		-- SPN's forced SIM read above also refreshed ICCID. Reuse that grouped
+		-- snapshot; the cache never substitutes a modem/role ID for a missing SIM.
+		local iccid, iccid_err = modem_get_field(self.cap, 'iccid', REQUEST_TIMEOUT, math.huge)
+		if iccid_err == '' and selection_current() then
+			cache_context = apn_cache_model.context(iccid, mcc, mnc, imsi, spn, gid1)
+		end
+		local hit
+		rankings, hit = cache:prefer(cache_context, ranked_apns, rankings, rank_cutoff)
+		if hit then self.svc:obs_log('debug', { what = 'apn_cache_hit', modem = self.name, apn = hit }) end
+	end
+
 
 	-- Iterate through ranked APNs
 	for _, ranking in ipairs(rankings) do
@@ -1918,6 +1976,11 @@ function GsmModem:_apn_connect()
 				self.svc:obs_log('debug',
 					{ what = 'apn_connect_attempt', modem = self.name, apn = ranking.name })
 
+				if cache_context then
+					self.pending_apn_success = { cache = cache, context = cache_context,
+						ranking = { name = ranking.name, rank = ranking.rank }, apn = apn_table.apn,
+						cfg = selection_cfg, custom = selection_custom, generation = identity_generation }
+				end
 				local _, conn_err = call_modem_rpc(self.cap, 'connect', opts, REQUEST_TIMEOUT)
 				-- A failed connect's error repeats the whole command, password included.
 				conn_err = apns.scrub_secrets(conn_err, conn_str, apn_table.password)
@@ -1933,6 +1996,7 @@ function GsmModem:_apn_connect()
 
 				-- Check for throttled error
 				if string.find(conn_err, "pdn-ipv4-call-throttled", 1, true) then
+					self.pending_apn_success = nil
 					self.svc:obs_log('warn', { what = 'apn_throttled', modem = self.name })
 					state_sub:unsubscribe()
 					return nil, conn_err, 360 -- 6-minute backoff
@@ -1948,15 +2012,18 @@ function GsmModem:_apn_connect()
 				)
 				state_sub:unsubscribe()
 				if not ok then
+					self.pending_apn_success = nil
 					self.svc:obs_log('warn', { what = 'wait_for_connection_failed', modem = self.name, err = wait_err })
 					return nil, wait_err, DEFAULT_RETRY_TIMEOUT
 				end
 
 				if settled_state == STATE_CONNECTED then return apn_table, "", nil, settled_state end
+				self.pending_apn_success = nil
 				if settled_state and settled_state ~= 'registered' then
 					return nil, 'modem_not_registered:' .. settled_state, DEFAULT_RETRY_TIMEOUT, settled_state
 				end
 
+				if cache_context and selection_current() then cache:forget(cache_context, ranking.name) end
 				self.svc:obs_log('warn', { what = 'apn_attempt_failed', modem = self.name, apn = ranking.name })
 			else
 				self.svc:obs_log('debug',
@@ -2085,6 +2152,7 @@ function GsmModem:_autoconnect_loop()
 				end
 				self.current_state = current_state
 				self:_accept_card_state(current_state)
+				if current_state == STATE_CONNECTED then self:_remember_successful_apn() end
 				if current_state == 'locked' then
 					self:_refresh_sim_lock_fields(0)
 				elseif current_state == 'registered' or current_state == 'connecting' or current_state == STATE_CONNECTED then
@@ -2197,6 +2265,7 @@ function GsmModem:_autoconnect_loop()
 					self.current_state = next_state
 					self.modem_state = normalize_optional_string(next_state)
 				end
+				if current_state == STATE_CONNECTED then self:_remember_successful_apn() end
 				err = err_inner
 				retry_timeout = retry_inner
 			end
@@ -2277,6 +2346,7 @@ end
 ---@param close_pulse boolean?
 ---@return nil
 function GsmModem:stop(reason, close_pulse, clear_state)
+	self.pending_apn_success = nil
 	if not self.scope then
 		if clear_state == true then self.domain:clear() end
 		return
@@ -2664,6 +2734,21 @@ function GsmService.start(conn, opts)
 				end
 			end
 		end
+	end
+
+	if opts.successful_apn_cache ~= false then
+		local cache = apn_cache_model.new()
+		svc.successful_apn_cache = cache
+		local cache_store = opts.successful_apn_cache_store or apn_cache_store.new(conn, {
+			control_store_id = (current_cfg.apn_store or {}).id or (current_cfg.apn_store or {}).store_id or 'gsm',
+		})
+		assert(parent_scope:spawn(function()
+			cache:run(cache_store, function(level, what, fields)
+				local payload = fields or {}
+				payload.what = what
+				svc:obs_log(level, payload)
+			end)
+		end))
 	end
 
 	local store_ok, store_err = open_apn_store_with_v09_import(current_cfg)

@@ -438,7 +438,7 @@ function tests.test_pdp_driver_emits_existing_groups_without_fetching_pdp()
 			assert(group ~= 'pdp', 'emitter fetched request-only PDP group')
 			fetched[group] = true
 			count = count + 1
-			if count == 6 then m.state_pulse:close() end
+			if count == 7 then m.state_pulse:close() end
 			return { imei = 'test', device = 'test-device', sim = 'test-sim',
 				operator = 'test-operator', values = { lte = { rssi = -80 } }, rx_bytes = 123 }, '', {}
 		end
@@ -446,9 +446,9 @@ function tests.test_pdp_driver_emits_existing_groups_without_fetching_pdp()
 		m._emit_state = function() return true end
 		m.state_pulse:signal()
 		m:emitter()
-		eq(count, 6)
+		eq(count, 7)
 		assert(fetched.identity and fetched.ports and fetched.sim)
-		assert(fetched.network and fetched.signal and fetched.traffic)
+		assert(fetched.network and fetched.radio and fetched.signal and fetched.traffic)
 		eq(emitted.imei, 'test')
 		eq(emitted.signal.lte.rssi, -80)
 		eq(emitted.rx_bytes, 123)
