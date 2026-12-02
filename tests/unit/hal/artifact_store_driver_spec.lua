@@ -239,4 +239,24 @@ function T.artifact_sink_commit_is_idempotent_for_same_session()
 	rm_rf(base)
 end
 
+function T.durable_artifact_ids_are_unique_across_fresh_lua_processes()
+	runfibers.run(function()
+		local function child()
+			local script = string.format([[
+package.path = %q
+require('fibers').run(function()
+ local ref, err = require('fibers').perform(require('services.hal.drivers.artifact_store')._test.new_ref_op())
+ assert(ref, err)
+ print(ref)
+end)
+]], package.path)
+			local cmd = require('fibers.io.exec').command { 'luajit', '-e', script, stdout = 'pipe', stderr = 'stdout' }
+			local output, status, code = fibers.perform(cmd:combined_output_op())
+			assert(status == 'exited' and code == 0, output)
+			return assert(output:match('([A-Za-z0-9_-]+)%s*$'))
+		end
+		assert(child() ~= child(), 'Fresh processes must not reuse a durable artifact ID')
+	end)
+end
+
 return T
