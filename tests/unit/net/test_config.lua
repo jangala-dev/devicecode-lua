@@ -635,7 +635,7 @@ end
 
 function tests.test_bigbox_configs_speedtest_every_backhaul_without_weights()
 	local cjson = require 'cjson.safe'
-	for _, name in ipairs({ 'bigbox-ss', 'bigbox-v1-cm', 'bigbox-v1-cm-2', 'getbox-v2' }) do
+	for _, name in ipairs({ 'bigbox-ss', 'bigbox-v1-cm', 'bigbox-v1-cm-2' }) do
 		local doc = ok(cjson.decode(ok(read_project_file('src/configs/' .. name .. '.json'))))
 		local intent, err = config.normalise(doc.net, { generation = 1 })
 		ok(intent, name .. ': ' .. tostring(err))

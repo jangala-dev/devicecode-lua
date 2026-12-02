@@ -146,8 +146,60 @@
       "schema": "devicecode.config/net/1",
       "version": 1,
       "product": "getbox-v2",
-      "description": "Get Box V2 (MT7981) config: front LAN ports bridged into the admin segment, a Wi-Fi-only Jangala bridge, wired WAN on eth1 and one GSM-sourced modem uplink, using explicit interfaces instead of a VLAN trunk.",
+      "description": "Get Box V2 (MT7981) config, laid out like Get Box V1: the front LAN ports and the main Wi-Fi bridged into the jng segment, an empty adm bridge, wired WAN on eth1 and one GSM-sourced modem uplink, using explicit interfaces instead of a VLAN trunk.",
       "segments": {
+        "jng": {
+          "name": "Jangala Network",
+          "kind": "system",
+          "protected": true,
+          "user_editable": false,
+          "purpose": "user_access",
+          "addressing": {
+            "ipv4": {
+              "mode": "static",
+              "cidr": "172.28.1.1/24"
+            }
+          },
+          "dhcp": {
+            "enabled": true,
+            "start": 10,
+            "limit": 240,
+            "lease_time": "12h"
+          },
+          "dns": {
+            "local_server": true,
+            "host_files": [
+              "ads"
+            ],
+            "domain": "getbox.home"
+          },
+          "firewall": {
+            "zone": "lan"
+          },
+          "shaping": {
+            "host_default": {
+              "mode": "budgeted_peak",
+              "all_hosts": true,
+              "download": {
+                "sustained_rate": "2mbit",
+                "peak_rate": "8mbit",
+                "burst_budget": "500k"
+              },
+              "upload": {
+                "sustained_rate": "1.5mbit",
+                "peak_rate": "6mbit",
+                "burst_budget": "225k"
+              }
+            },
+            "fq_codel": {
+              "flows": 256,
+              "limit": 10240,
+              "memory_limit": "1Mb",
+              "target": "5ms",
+              "interval": "100ms"
+            }
+          }
+        },
         "adm": {
           "name": "Admin Network",
           "kind": "system",
@@ -157,7 +209,7 @@
           "addressing": {
             "ipv4": {
               "mode": "static",
-              "cidr": "172.28.8.1/24"
+              "cidr": "172.28.2.1/24"
             }
           },
           "dhcp": {
@@ -168,42 +220,10 @@
           },
           "dns": {
             "local_server": true,
-            "host_files": [
-              "ads"
-            ],
-            "domain": "bigbox.home"
+            "domain": "getbox.home"
           },
           "firewall": {
             "zone": "lan"
-          }
-        },
-        "jan": {
-          "name": "Jangala Network",
-          "kind": "user",
-          "protected": false,
-          "user_editable": true,
-          "purpose": "restricted_user_access",
-          "addressing": {
-            "ipv4": {
-              "mode": "static",
-              "cidr": "172.28.32.1/24"
-            }
-          },
-          "dhcp": {
-            "enabled": true,
-            "start": 10,
-            "limit": 240,
-            "lease_time": "12h"
-          },
-          "dns": {
-            "local_server": true,
-            "host_files": [
-              "ads"
-            ],
-            "domain": "bigbox.home"
-          },
-          "firewall": {
-            "zone": "lan_rst"
           }
         },
         "wan": {
@@ -228,10 +248,10 @@
         }
       },
       "interfaces": {
-        "adm": {
+        "jng": {
           "kind": "bridge",
           "role": "lan",
-          "segment": "adm",
+          "segment": "jng",
           "members": [
             "lan1",
             "lan2",
@@ -239,10 +259,10 @@
             "lan4"
           ]
         },
-        "jan": {
+        "adm": {
           "kind": "bridge",
           "role": "lan",
-          "segment": "jan"
+          "segment": "adm"
         },
         "wan": {
           "kind": "direct",
@@ -256,7 +276,7 @@
       "addressing": {},
       "dns": {
         "enabled": true,
-        "domain": "bigbox.home",
+        "domain": "getbox.home",
         "upstreams": [
           "8.8.8.8",
           "1.1.1.1"
@@ -275,12 +295,12 @@
           }
         },
         "records": {
-          "config.bigbox.home": {
-            "name": "config.bigbox.home",
-            "address": "172.28.8.1"
+          "config.getbox.home": {
+            "name": "config.getbox.home",
+            "address": "172.28.1.1"
           }
         },
-        "loopback_segment": "adm"
+        "loopback_segment": "jng"
       },
       "dhcp": {
         "enabled": true,
@@ -305,11 +325,6 @@
             "output": "ACCEPT",
             "forward": "ACCEPT"
           },
-          "lan_rst": {
-            "input": "REJECT",
-            "output": "ACCEPT",
-            "forward": "REJECT"
-          },
           "wan": {
             "input": "REJECT",
             "output": "ACCEPT",
@@ -321,11 +336,6 @@
         "policies": {
           "lan_to_wan_1": {
             "from": "lan",
-            "to": "wan",
-            "action": "allow"
-          },
-          "lan_rst_to_wan_1": {
-            "from": "lan_rst",
             "to": "wan",
             "action": "allow"
           }
@@ -364,36 +374,6 @@
             "dest": "lan",
             "proto": "udp",
             "dest_port": "500",
-            "target": "ACCEPT"
-          },
-          "Allow-IPSec-ESP_RST": {
-            "name": "Allow-IPSec-ESP (RST)",
-            "src": "wan",
-            "dest": "lan_rst",
-            "proto": "esp",
-            "target": "ACCEPT"
-          },
-          "Allow-ISAKMP_RST": {
-            "name": "Allow-ISAKMP (RST)",
-            "src": "wan",
-            "dest": "lan_rst",
-            "proto": "udp",
-            "dest_port": "500",
-            "target": "ACCEPT"
-          },
-          "Allow_DHCP_request_RST": {
-            "name": "Allow DHCP request (RST)",
-            "src": "lan_rst",
-            "proto": "udp",
-            "src_port": "67-68",
-            "dest_port": "67-68",
-            "target": "ACCEPT"
-          },
-          "Allow_DNS_queries_RST": {
-            "name": "Allow DNS queries (RST)",
-            "src": "lan_rst",
-            "proto": "tcp udp",
-            "dest_port": "53",
             "target": "ACCEPT"
           }
         }
@@ -449,7 +429,7 @@
         "load_balancing": {
           "policy": "balanced",
           "speedtests": {
-            "enabled": true,
+            "enabled": false,
             "scope": "all",
             "live_weights": false,
             "interval_s": 21600,
@@ -497,7 +477,7 @@
       "schema": "devicecode.config/wired/1",
       "version": 1,
       "product": "getbox-v2",
-      "description": "Four front LAN ports bridged into the admin segment and one wired WAN port; no VLAN trunk.",
+      "description": "Four front LAN ports bridged into the jng segment and one wired WAN port; no VLAN trunk.",
       "surfaces": {
         "lan-1": {
           "name": "LAN 1",
@@ -505,7 +485,7 @@
           "role": "external-port",
           "attachment": {
             "mode": "access",
-            "segment": "adm"
+            "segment": "jng"
           }
         },
         "lan-2": {
@@ -514,7 +494,7 @@
           "role": "external-port",
           "attachment": {
             "mode": "access",
-            "segment": "adm"
+            "segment": "jng"
           }
         },
         "lan-3": {
@@ -523,7 +503,7 @@
           "role": "external-port",
           "attachment": {
             "mode": "access",
-            "segment": "adm"
+            "segment": "jng"
           }
         },
         "lan-4": {
@@ -532,7 +512,7 @@
           "role": "external-port",
           "attachment": {
             "mode": "access",
-            "segment": "adm"
+            "segment": "jng"
           }
         },
         "wan": {
@@ -672,105 +652,10 @@
           "radios": [
             "radio0",
             "radio1"
-          ]
-        },
-        {
-          "name": "Jangala",
-          "mode": "access_point",
-          "encryption": "none",
-          "radios": [
-            "radio0",
-            "radio1"
           ],
-          "segment": "jan"
+          "segment": "jng"
         }
-      ],
-      "band_steering": {
-        "globals": {
-          "rrm_mode": "PAT",
-          "kicking": {
-            "kick_mode": "both",
-            "bandwidth_threshold": 0,
-            "kicking_threshold": 15,
-            "evals_before_kick": 3
-          },
-          "stations": {
-            "use_station_count": false,
-            "max_station_diff": 1
-          },
-          "neighbor_reports": {
-            "dyn_report_num": 2,
-            "disassoc_report_len": 6
-          },
-          "legacy": {
-            "eval_probe_req": true,
-            "eval_assoc_req": false,
-            "eval_auth_req": false,
-            "min_probe_count": 2,
-            "deny_auth_reason": 1,
-            "deny_assoc_reason": 17
-          }
-        },
-        "timings": {
-          "updates": {
-            "client": 10,
-            "chan_util": 5,
-            "beacon_reports": 5,
-            "hostapd": 10,
-            "tcp_con": 10
-          },
-          "cleanup": {
-            "client": 15,
-            "probe": 40,
-            "ap": 460
-          },
-          "inactive_client_kickoff": 60
-        },
-        "bands": {
-          "2g": {
-            "initial_score": 90,
-            "rssi_scoring": {
-              "center": "-69",
-              "weight": 2,
-              "good_threshold": "-66",
-              "good_reward": 12,
-              "bad_threshold": "-75",
-              "bad_penalty": "-15"
-            },
-            "chan_util_scoring": {
-              "good_threshold": 140,
-              "good_reward": 5,
-              "bad_threshold": 170,
-              "bad_penalty": "-20"
-            },
-            "support_bonuses": {
-              "vht": 5,
-              "ht": 5
-            }
-          },
-          "5g": {
-            "initial_score": 95,
-            "rssi_scoring": {
-              "center": "-64",
-              "weight": 4,
-              "good_threshold": "-62",
-              "good_reward": 10,
-              "bad_threshold": "-70",
-              "bad_penalty": "-28"
-            },
-            "chan_util_scoring": {
-              "good_threshold": 140,
-              "good_reward": 5,
-              "bad_threshold": 170,
-              "bad_penalty": "-20"
-            },
-            "support_bonuses": {
-              "vht": 2,
-              "ht": 2
-            }
-          }
-        }
-      }
+      ]
     }
   },
   "gsm": {
@@ -850,7 +735,7 @@
     "data": {
       "schema": "devicecode.config/system/1",
       "report_period": 60,
-      "usb3_enabled": false,
+      "usb3_enabled": true,
       "alarms": [
         {
           "time": "5:00",
