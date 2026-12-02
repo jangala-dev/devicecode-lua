@@ -172,7 +172,9 @@ candidates. Explicit custom APN order, higher-priority MVNO matches and
 `apn_rank_cutoff` still apply. Removed/changed APNs and changed SIM selection
 identifiers are cache misses. A failed preferred attempt falls back to the
 normal remaining candidates and evicts that hint; carrier throttling retains
-its existing six-minute backoff. SIM/config changes invalidate pending learning.
+its existing six-minute backoff. A settle timeout while still `connecting`
+preserves the hint and defers further APN attempts until a subsequent modem
+state transition. SIM/config changes invalidate pending learning.
 A confirmed bearer connection is the learning criterion; Internet reachability
 remains the NET service's responsibility.
 

@@ -658,7 +658,9 @@ local function wait_for_connection(name, state_sub, log_fn)
 		}))
 		if which == 'settle' then
 			log_fn('warn', { what = 'connection_settle_timeout', modem = name })
-			return true, ""
+			-- This deadline bounds the wait, not the bearer attempt. Keep its
+			-- unresolved state so callers cannot evict or try another APN yet.
+			return true, "", 'connecting'
 		end
 		if not msg then
 			return false, "state subscription interrupted"
