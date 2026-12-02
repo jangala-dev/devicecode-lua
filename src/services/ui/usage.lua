@@ -11,7 +11,8 @@ function M.valid(value)
 end
 
 local VIA = { ip = true, name = true, other = true }
-M.UI_NAME = 'config.bigbox.home'
+-- The box's UI names: Big Box and Get Box.
+M.UI_NAMES = { ['config.bigbox.home'] = true, ['config.getbox.home'] = true }
 
 local function ipv4(host)
 	local parts = { host:match('^(%d+)%.(%d+)%.(%d+)%.(%d+)$') }
@@ -62,7 +63,7 @@ function M.via_from_host(host)
 		return (addr and port_ok and ipv6(addr)) and 'ip' or 'other'
 	end
 	host = host:gsub(':%d+$', ''):gsub('%.$', '')
-	if host == M.UI_NAME then return 'name' end
+	if M.UI_NAMES[host] then return 'name' end
 	return ipv4(host) and 'ip' or 'other'
 end
 
