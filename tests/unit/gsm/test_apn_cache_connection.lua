@@ -6,6 +6,7 @@ local binser = require 'shared.binser'
 local gsm = require 'services.gsm'
 local model = require 'services.gsm.apn_cache'
 local run = require 'tests.support.run_virtual_fibers'
+local harness = require 'tests.support.time_harness'
 local T = {}
 
 local function fixture(fn)
@@ -14,7 +15,7 @@ local function fixture(fn)
 		a = { apn = 'first' }, b = { apn = 'working', password = 'test-secret' },
 	} } } } end
 	local success, err = safe.xpcall(function()
-		run.run(function()
+		run.run(function(scope, clock)
 			local cache = model.new()
 			local state = { attempts = {}, failures = { first = true } }
 			local values = { mcc = '234', mnc = '10', imsi = '23410000001', spn = 'Demo', gid1 = 'ab', iccid = '89440001' }
@@ -38,11 +39,11 @@ local function fixture(fn)
 					assert(method == 'connect')
 					local apn = args.connection_string:match('apn=([^,]+)')
 					state.attempts[#state.attempts + 1] = apn
-					if state.on_connect then state.on_connect(modem) end
+					if state.on_connect then state.on_connect(modem, apn, current_sub) end
 					if state.throttled then return op.always({ ok = false, reason = 'pdn-ipv4-call-throttled' }) end
 					if state.failures[apn] then
 						current_sub:put({ payload = { to = 'connecting' } })
-						current_sub:put({ payload = { to = 'registered' } })
+						if not state.hold_connecting then current_sub:put({ payload = { to = 'registered' } }) end
 						return op.always({ ok = false, reason = 'APN rejected' })
 					end
 					return op.always({ ok = true, reason = '' })
@@ -54,7 +55,7 @@ local function fixture(fn)
 				modem:_accept_card_state('connected')
 				modem:_remember_successful_apn()
 			end
-			fn(modem, cache, state, context, confirm)
+			fn(modem, cache, state, context, confirm, scope, clock)
 		end)
 	end, debug.traceback)
 	binser.r = original
@@ -89,6 +90,32 @@ function T.failed_cached_apn_is_evicted_and_normal_candidates_continue_once_each
 		assert(#cache.records == 0)
 		confirm()
 		assert(cache.records[1].apn == 'first')
+	end)
+end
+
+function T.unsettled_attempt_does_not_evict_or_advance_and_cannot_teach_the_following_apn()
+	fixture(function(modem, cache, state, context, confirm, scope, clock)
+		cache:remember(context, { name = 'builtin-b', rank = 3 }, { apn = 'working' })
+		local version = cache.version
+		state.failures, state.hold_connecting = { working = true, first = true }, true
+		state.on_connect = function(_, apn, events)
+			-- If GSM advances prematurely, the original bearer finishes while
+			-- the fallback RPC fails: that event must not teach the fallback APN.
+			if apn == 'first' then events:put({ payload = { to = 'connected' } }) end
+		end
+		local result
+		assert(scope:spawn(function() result = { modem:_apn_connect() } end))
+		harness.flush_ticks(20)
+		assert(result == nil, 'Wait for the in-flight bearer to settle')
+		clock:advance(3.1)
+		harness.flush_ticks(30)
+		assert(result and result[1] == nil and result[4] == 'connecting',
+			'An unresolved connection must return its last known state instead of advancing APNs')
+		assert(table.concat(state.attempts, ',') == 'working')
+		assert(cache.version == version and cache.records[1].apn == 'working')
+		confirm()
+		assert(cache.version == version and cache.records[1].apn == 'working',
+			'A late connection must not create a preference for another candidate')
 	end)
 end
 
