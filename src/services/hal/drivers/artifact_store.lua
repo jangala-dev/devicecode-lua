@@ -7,7 +7,6 @@ local exec      = require 'fibers.io.exec'
 local channel   = require 'fibers.channel'
 local pulse_mod = require 'fibers.pulse'
 local cjson     = require 'cjson.safe'
-local uuid      = require 'uuid'
 
 local checksum    = require 'shared.hash.xxhash32'
 local blob_source = require 'devicecode.blob_source'
@@ -340,6 +339,24 @@ end
 ----------------------------------------------------------------------
 -- Metadata helpers
 ----------------------------------------------------------------------
+
+local function new_ref_op()
+	-- Lua's unseeded PRNG repeats across fresh processes. Durable object names
+	-- need kernel entropy so a later process cannot collide with an old object.
+	return attempt_op(function(scope)
+		local stream, err = open_stream_now('/proc/sys/kernel/random/uuid', 'r')
+		if not stream then return false, err end
+		resource.finally(scope, stream, 'artifact UUID source cleanup')
+		local body, read_err = fibers.perform(stream:read_all_op())
+		if read_err then return false, tostring(read_err) end
+		local ref = type(body) == 'string' and body:match('^([%x%-]+)%s*$')
+		if not ref or #ref ~= 36 then return false, 'invalid_kernel_uuid' end
+		return true, ref
+	end):wrap(function(ok, ref)
+		if ok then return ref end
+		return nil, ref or 'artifact_uuid_unavailable'
+	end)
+end
 
 local function new_ready_record(ref, durability, size, checksum_hex, meta, created_at)
 	local now = os.time()
@@ -841,7 +858,8 @@ function Store:create_sink_op(meta, opts)
 		end
 
 		return attempt_op(function (scope)
-			local ref = tostring(uuid.new())
+			local ref, ref_err = fibers.perform(new_ref_op())
+			if not ref then return false, ref_err end
 			local sroot = staging_root(self, durability)
 			local sdir = staging_dir(self, ref, durability)
 			local dpath = data_path(sdir)
@@ -1098,6 +1116,7 @@ function M.new(opts, logger)
 	}, Store)
 end
 
+M._test = { new_ref_op = new_ref_op }
 M.Store = Store
 M.Artifact = Artifact
 M.ArtifactSink = ArtifactSink
