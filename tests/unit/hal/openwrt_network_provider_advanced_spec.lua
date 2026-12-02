@@ -1449,4 +1449,36 @@ function tests.test_dns_loopback_segment_owns_loopback_without_int_segment()
 	eq(excludes_lo(changes, instance_for(changes, 'jan')), true, 'jan instance should still exclude lo')
 end
 
+
+-- Without a VLAN trunk, segment shaping targets the explicit bridge that
+-- realises the segment; a segment with no bridge is not shaped.
+function tests.test_segment_shaping_targets_explicit_bridge_without_trunk()
+	local host_default = {
+		mode = 'budgeted_peak',
+		download = { sustained_rate = '2mbit', peak_rate = '8mbit', burst_budget = '500k' },
+		upload = { sustained_rate = '1.5mbit', peak_rate = '6mbit', burst_budget = '225k' },
+	}
+	local intent_doc = explicit_lan_intent()
+	intent_doc.segments.adm.shaping = { host_default = host_default }
+	intent_doc.segments.jan.shaping = { host_default = host_default }
+	intent_doc.interfaces.jan = nil
+	fibers.run(function()
+		local shaper_cmds = {}
+		local provider = ok(provider_loader.new({
+			provider = 'openwrt',
+			allow_fake_uci = true,
+			shaper_run_cmd = function(argv) shaper_cmds[#shaper_cmds + 1] = table.concat(argv, ' '); return true, nil end,
+			shaper_run_restore = function(_) return true, nil, '' end,
+		}, {}))
+		local result = fibers.perform(provider:apply_op({ intent = intent_doc }))
+		eq(result.ok, true, 'apply: ' .. tostring(result.err))
+		ok(result.shaping and result.shaping.ok == true, 'segment shaping should be applied')
+		eq(result.shaping.links.adm.iface, 'br-adm', 'shaping should target the explicit bridge')
+		eq(result.shaping.links.adm.subnet, '172.28.8.1/24')
+		eq(result.shaping.links.jan, nil, 'a segment with no bridge is not shaped')
+		ok(#shaper_cmds > 0, 'segment shaping should emit tc commands')
+		provider:terminate('test complete')
+	end)
+end
+
 return tests
