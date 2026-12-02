@@ -683,6 +683,20 @@ local function segment_shaping_device(provider_config, seg_id, seg, name_ctx)
 	return segment_data_device(provider_config, seg_id, seg, name_ctx)
 end
 
+-- A segment with no VLAN data device (no trunk) that is realised by an
+-- explicit bridge interface is shaped on that bridge.
+local function explicit_bridge_shaping_device(intent, seg_id, name_ctx)
+	if not (name_ctx and type(name_ctx.bridge) == 'function') then return nil end
+	for _, ifid in ipairs(sorted_keys(intent.interfaces or {})) do
+		local iface = intent.interfaces[ifid]
+		if is_plain_table(iface) and iface.kind == 'bridge' and iface.segment == seg_id
+			and iface.role ~= 'wan' and iface.enabled ~= false and iface.realises_segment ~= false then
+			return name_ctx:bridge(ifid)
+		end
+	end
+	return nil
+end
+
 local DEFAULT_FQ_CODEL = { flows = 1024, limit = 10240, memory_limit = '16Mb', target = '5ms', interval = '100ms' }
 
 local function require_rate(v, field)
@@ -802,6 +816,7 @@ local function build_shaping_request(intent, provider_config, name_ctx)
 			local spec = compile_segment_shaping(seg_shape)
 			if is_plain_table(spec) and spec.enabled ~= false then
 				local iface = segment_shaping_device(provider_config, seg_id, seg, name_ctx)
+					or explicit_bridge_shaping_device(intent, seg_id, name_ctx)
 				local subnet = segment_ipv4_cidr(seg)
 				if iface and subnet then
 					local one = copy_plain(spec)
