@@ -404,6 +404,26 @@ function T.getbox_v2_runs_no_speedtests()
 	eq(wan_policy.speedtest_enabled(intent), false)
 end
 
+-- NET publishes traffic counters for the main LAN (jng), adm, the wired WAN
+-- and the modem.
+function T.getbox_v2_net_counters_cover_jng()
+	local intent = net_intent(load_doc())
+	local net_metrics = require 'services.net.metrics'
+	local aliases = net_metrics._test.counter_aliases({
+		interfaces = intent.interfaces,
+		segments = intent.segments,
+		wan = { configured_members = intent.wan.members },
+	})
+	local names = {}
+	for i, rec in ipairs(aliases) do names[i] = rec.alias .. '=' .. rec.interface end
+	eq(table.concat(names, ','), 'adm=adm,jng=jng,wan=wan,modem_primary=modem_primary')
+end
+
+-- The local UI is reached at config.getbox.home.
+function T.getbox_v2_ui_name_counts_as_the_name()
+	eq(require('services.ui.usage').via_from_host('config.getbox.home'), 'name')
+end
+
 function T.getbox_v2_dns_uses_the_getbox_domain()
 	local dns = net_intent(load_doc()).dns
 	eq(dns.domain, 'getbox.home')

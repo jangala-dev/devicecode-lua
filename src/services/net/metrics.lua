@@ -26,6 +26,7 @@ local COUNTER_STATS = {
 local STATIC_COUNTER_ALIASES = {
 	{ alias = 'adm', interface = 'adm' },
 	{ alias = 'jan', interface = 'jan' },
+	{ alias = 'jng', interface = 'jng' },
 	{ alias = 'wan', interface = 'wan' },
 }
 
