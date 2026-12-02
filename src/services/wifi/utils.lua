@@ -59,8 +59,11 @@ local function parse_mainflux_ssids(fs_cap, mainflux_path, base_ssid_cfg)
 		end
 		for k, v in pairs(ssid_cfg) do
 			local key = mainflux_to_ssid_keys[k] or k
-			-- Temporary workaround: mainflux uses "jng" for what we call "adm"
-			if key == "segment" and v == "jng" then
+			if key == "segment" and base_ssid_cfg.segment ~= nil then
+				-- The device config pins this SSID's segment
+				v = base_ssid_cfg.segment
+			elseif key == "segment" and v == "jng" then
+				-- Temporary workaround: mainflux uses "jng" for what we call "adm"
 				v = "adm"
 			end
 			ssid[key] = v
