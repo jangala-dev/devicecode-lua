@@ -70,13 +70,11 @@ end
 ---@return boolean dispatched
 local function run_pdp_command(port, command)
 	local dispatched = false
-	local which, lines, err = fibers.perform(op.named_choice({
-		response = at.send_op(port, command, {
-			on_dispatch = function() dispatched = true end,
-		}),
-		timeout = sleep.sleep_op(PDP_AT_TIMEOUT),
+	local lines, err = fibers.perform(at.send_op(port, command, {
+		timeout_s = PDP_AT_TIMEOUT,
+		on_dispatch = function() dispatched = true end,
 	}))
-	if which == 'timeout' then return nil, 'pdp_command_timeout', true, dispatched end
+	if err == 'at_command_timeout' then return nil, 'pdp_command_timeout', true, dispatched end
 	if err then return lines, err, false, dispatched end
 	if not lines then return nil, 'missing_pdp_response', false, dispatched end
 	return lines, "", false, dispatched
@@ -236,31 +234,13 @@ local funcs = {
 			end
 		},
 		func = function(identity)
-			local AT_TIMEOUT = 10
-			local at_send_op = at.send_op(identity.at_port, "AT+QGMR", {
-				terminal_patterns = {
-					{ pattern = "^%w+_%w+%.%w+%.%w+%.%w+$", is_error = false }
-				}
-			})
-			local source, resp, err = fibers.perform(op.named_choice({
-				at = at_send_op,
-				timeout = sleep.sleep_op(AT_TIMEOUT)
-			}))
-
-			if err then
-				return nil, "Failed to get firmware version: " .. err
+			local resp, err = fibers.perform(at.send_op(identity.at_port, "AT+QGMR", { timeout_s = 10 }))
+			if err then return nil, "Failed to get firmware version: " .. err end
+			for _, line in ipairs(resp or {}) do
+				local version = line:match("^([%w]+_[%w]+%.[%w]+%.[%w]+%.[%w]+)$")
+				if version then return version, "" end
 			end
-
-			if source == "timeout" then
-				return nil, "Timed out while getting firmware version"
-			elseif source == "at" and resp[#resp] then
-				local firmware_version = string.match(resp[#resp], "([%w]+_[%w]+%.[%w]+%.[%w]+%.[%w]+)")
-				if firmware_version then
-					return firmware_version, ""
-				else
-					return nil, "Firmware version not found in AT response"
-				end
-			end
+			return nil, "Firmware version not found in AT response"
 		end
 	},
 	{

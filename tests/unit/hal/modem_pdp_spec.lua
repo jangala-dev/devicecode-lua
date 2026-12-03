@@ -330,7 +330,7 @@ end
 function tests.test_pdp_setter_verifies_silent_timeout()
 	with_at(function(_, n)
 		if n == 1 then return op.always({ context_line(1, 'IPV6') }) end
-		if n == 2 then return sleep.sleep_op(math.huge) end
+		if n == 2 then return op.always(nil, 'at_command_timeout') end
 		return op.always({ context_line(1, 'IP') })
 	end, function(b, commands)
 		local result = b:set_pdn_type(1, 'IP')

@@ -5,7 +5,9 @@ local sleep = require 'fibers.sleep'
 local safe = require 'coxpcall'
 local pty = require 'tests.support.pty'
 local runfibers = require 'tests.support.run_fibers'
-local at = require 'services.hal.backends.modem.at'
+local at = require 'services.hal.backends.modem.at_transport'
+local facade = require 'services.hal.backends.modem.at'
+local at_proxy = require 'services.hal.backends.modem.at_proxy'
 local quectel = require 'services.hal.backends.modem.models.quectel'
 
 local tests = {}
@@ -16,6 +18,10 @@ local function with_port(body)
 	local saved_open = file.open
 	local ok, err = safe.pcall(function()
 		runfibers.run(function(scope)
+			local proxy = at_proxy.new()
+			assert(proxy:start(scope))
+			assert(facade.bind_proxy(proxy))
+			scope:finally(function() facade.clear_bound_proxy(proxy) end)
 			local port = pty.open()
 			scope:finally(function()
 				port.master:terminate('test complete')
@@ -88,7 +94,8 @@ end
 
 ---@return nil
 function tests.test_modem_at_transport_preserves_errors_and_closes_streams()
-	for _, response in ipairs({ { 'ERROR', 'error' }, { '+CME ERROR: 13', '13' } }) do
+	for _, response in ipairs({ { 'ERROR', 'error' }, { '+CME ERROR: 13', '13' },
+		{ '+CME ERROR: operation not supported', 'operation not supported' }, { '+CMS ERROR: SIM busy', 'SIM busy' } }) do
 		with_port(function(scope, port, streams)
 			assert(scope:spawn(function()
 				assert(port:expect_exact(10) == 'AT+CGACT?\r')

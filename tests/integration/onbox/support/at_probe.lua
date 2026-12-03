@@ -10,7 +10,11 @@ local sleep = require 'fibers.sleep'
 local json = require 'cjson.safe'
 local at = require 'services.hal.backends.modem.at'
 
-fibers.run(function()
+fibers.run(function(owner)
+	local proxy = require("services.hal.backends.modem.at_proxy").new()
+	assert(proxy:start(owner))
+	assert(at.bind_proxy(proxy))
+	owner:finally(function() at.clear_bound_proxy(proxy) end)
 	---@type table<string, ATResponseLine[]>
 	local response = {}
 	for i = 3, #arg do
@@ -23,5 +27,6 @@ fibers.run(function()
 		assert(lines and not err, command .. ': ' .. tostring(err))
 		response[command] = lines
 	end
+	assert(fibers.perform(proxy:shutdown_op('AT probe complete')))
 	print(assert(json.encode(response)))
 end)
