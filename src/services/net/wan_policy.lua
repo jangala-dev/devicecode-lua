@@ -10,7 +10,8 @@ local DEFAULT_SPEEDTEST_INTERVAL_S = 6 * 60 * 60
 local DEFAULT_SPEEDTEST_RETRY_AFTER_S = 10
 local DEFAULT_SPEEDTEST_RETRY_MAX_S = 60 * 60
 -- No uplink is tested more than once in this window, whatever triggers it
--- (address change, failure retry, restart of the net service).
+-- (address change, failure retry, interval, failover). The window is held in
+-- memory, so a restart still allows one test per uplink.
 local DEFAULT_SPEEDTEST_MIN_INTERVAL_S = 60 * 60
 
 local function copy(v) return tablex.deep_copy(v) end

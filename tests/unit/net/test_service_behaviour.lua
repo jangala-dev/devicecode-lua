@@ -1482,6 +1482,27 @@ function tests.test_address_change_retest_waits_for_the_minimum_interval()
 	end)
 end
 
+function tests.test_reenabling_an_uplink_does_not_bypass_the_minimum_interval()
+	run_virtual_fibers.run_auto(function (scope)
+		local opts = { interval_s = 60, min_interval_s = 3600 }
+		local h = start_active_scope_service(scope, opts)
+		h.observe(true, true)
+		ok(h.tested(1), 'active WAN tested')
+		eq(h.speedtests[1].interface, 'wan_a')
+		h.reconfigure(opts, {
+			wan_a = { interface = 'wan_a', mwan_metric = 1, weight = 1, enabled = false },
+			wan_b = { interface = 'wan_b', mwan_metric = 2, weight = 1 },
+		})
+		h.observe(true, true)
+		ok(h.tested(2, 1.0), 'traffic moves to wan_b, which is tested')
+		eq(h.speedtests[2].interface, 'wan_b')
+		h.reconfigure(opts)
+		h.observe(true, true)
+		ok(not h.tested(3, 1.0), 'wan_a re-enabled within the hour must not be re-tested')
+		h.stop()
+	end)
+end
+
 function tests.test_apply_that_moves_the_active_uplink_reports_the_change()
 	run_virtual_fibers.run_auto(function (scope)
 		local h = start_active_scope_service(scope, { interval_s = 60 })
