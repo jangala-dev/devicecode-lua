@@ -8,6 +8,12 @@
 --
 -- Optional env:
 --   DEVICECODE_ENV        "dev" | "prod" (default: dev)
+--   DEVICECODE_GC_PAUSE   Lua GC pause, percent (default: LuaJIT's 200). A lower
+--                         value keeps the heap smaller for some CPU: 110 took
+--                         devicecode on a Get Box V2 from ~44 MB to ~28 MB.
+
+local gc_pause = tonumber(os.getenv('DEVICECODE_GC_PAUSE') or '')
+if gc_pause then collectgarbage('setpause', gc_pause) end
 
 local function add_path(prefix)
 	package.path = prefix .. '?.lua;' .. prefix .. '?/init.lua;' .. package.path
