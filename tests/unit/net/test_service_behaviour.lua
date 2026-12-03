@@ -1257,7 +1257,8 @@ end
 
 local function active_scope_cfg(speedtest_opts, members)
 	local c = cfg()
-	local sp = { enabled = true, scope = 'active' }
+	-- These tests drive re-tests seconds apart, so the hourly cap is off unless set.
+	local sp = { enabled = true, scope = 'active', min_interval_s = 0 }
 	for k, v in pairs(speedtest_opts or {}) do sp[k] = v end
 	c.wan = {
 		load_balancing = { policy = 'balanced', speedtests = sp },
@@ -1462,6 +1463,21 @@ function tests.test_failure_retry_is_not_held_back_by_a_later_interval_timer()
 		ok(h.tested(3, 2.0), 'failure retry must not wait for the interval timer')
 		local gap = h.speedtests[3].at - h.speedtests[2].at
 		ok(gap < 1.8, 'retry should follow retry_after_s, waited ' .. tostring(gap))
+		h.stop()
+	end)
+end
+
+function tests.test_address_change_retest_waits_for_the_minimum_interval()
+	run_virtual_fibers.run_auto(function (scope)
+		local h = start_active_scope_service(scope, { interval_s = 60, min_interval_s = 2 })
+		h.observe(true, true)
+		ok(h.tested(1), 'active WAN tested')
+		h.addresses.wan_a = '198.51.100.7'
+		h.observe(true, true)
+		ok(not h.tested(2, 1.0), 'a new address within min_interval_s must not re-test')
+		ok(h.tested(2, 2.0), 'the held-back re-test runs once min_interval_s has passed')
+		local gap = h.speedtests[2].at - h.speedtests[1].at
+		ok(gap >= 2, 're-test came after ' .. tostring(gap) .. ' s')
 		h.stop()
 	end)
 end

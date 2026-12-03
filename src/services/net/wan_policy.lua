@@ -9,6 +9,9 @@ local M = {}
 local DEFAULT_SPEEDTEST_INTERVAL_S = 6 * 60 * 60
 local DEFAULT_SPEEDTEST_RETRY_AFTER_S = 10
 local DEFAULT_SPEEDTEST_RETRY_MAX_S = 60 * 60
+-- No uplink is tested more than once in this window, whatever triggers it
+-- (address change, failure retry, restart of the net service).
+local DEFAULT_SPEEDTEST_MIN_INTERVAL_S = 60 * 60
 
 local function copy(v) return tablex.deep_copy(v) end
 
@@ -249,6 +252,21 @@ local function speedtest_ttl(snapshot)
 	return ttl
 end
 
+function M.speedtest_min_interval_s(snapshot)
+	local v = tonumber(runtime_opts(snapshot).min_interval_s)
+	if v == nil or v < 0 then return DEFAULT_SPEEDTEST_MIN_INTERVAL_S end
+	return v
+end
+
+-- When the uplink may next be tested, if its last attempt is too recent.
+local function speedtest_min_interval_until(snapshot, rec, now)
+	local started = type(rec) == 'table' and tonumber(rec.started_at) or nil
+	if started == nil or now == nil then return nil end
+	local until_at = started + M.speedtest_min_interval_s(snapshot)
+	if now < until_at then return until_at end
+	return nil
+end
+
 local function speedtest_last_success(rec)
 	if type(rec) ~= 'table' then return nil, nil end
 	local last = type(rec.last_success) == 'table' and rec.last_success or nil
@@ -333,6 +351,7 @@ function M.speedtest_due(snapshot, uplink, opts)
 		end
 		return false, 'fresh_same_path'
 	end
+	if speedtest_min_interval_until(snapshot, rec, now) then return false, 'min_interval' end
 	if speedtest_success_fresh(snapshot, rec, now) and speedtest_last_key(rec) ~= nil then
 		local last_addr = speedtest_last_address(rec)
 		if measurement and measurement.address_known == true and address_known(last_addr) and last_addr ~= measurement.address then
@@ -385,6 +404,7 @@ function M.active_speedtest_due(snapshot, uplink, opts)
 		-- Recent enough: keep the fresh result rather than re-test a flapping link.
 		return due, reason
 	end
+	if speedtest_min_interval_until(snapshot, rec, now) then return due, reason end
 	return true, 'active_uplink_changed'
 end
 
@@ -438,6 +458,8 @@ local function next_wake(snapshot, uplink_id, now)
 	local ttl = speedtest_ttl(snapshot)
 	if mbps ~= nil and completed ~= nil and ttl and ttl > 0 then consider(completed + ttl) end
 	if type(rec) == 'table' then consider(rec.retry_after) end
+	-- A test held back by the minimum interval runs once it has passed.
+	consider(speedtest_min_interval_until(snapshot, rec, now))
 	return wake
 end
 
