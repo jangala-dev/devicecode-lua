@@ -1503,7 +1503,7 @@ function tests.test_reenabling_an_uplink_does_not_bypass_the_minimum_interval()
 	end)
 end
 
-function tests.test_failover_retest_held_back_by_the_minimum_interval_runs_later()
+function tests.test_failover_within_the_minimum_interval_keeps_the_fresh_result()
 	run_virtual_fibers.run_auto(function (scope)
 		local h = start_active_scope_service(scope,
 			{ interval_s = 60, min_interval_s = 3, failover_retest_min_s = 0 })
@@ -1514,11 +1514,9 @@ function tests.test_failover_retest_held_back_by_the_minimum_interval_runs_later
 		ok(h.tested(2, 1.0), 'failover to wan_b is tested')
 		eq(h.speedtests[2].interface, 'wan_b')
 		h.observe(true, true)
-		ok(not h.tested(3, 1.0), 'failing back to wan_a within the window waits')
-		ok(h.tested(3, 3.0), 'the failback re-test runs when the window ends')
-		eq(h.speedtests[3].interface, 'wan_a')
-		local gap = h.speedtests[3].at - h.speedtests[1].at
-		ok(gap >= 3, 'wan_a re-tested after ' .. tostring(gap) .. ' s')
+		h.observe(false, true)
+		h.observe(true, true)
+		ok(not h.tested(3, 5.0), 'flapping within the window keeps the fresh results')
 		h.stop()
 	end)
 end

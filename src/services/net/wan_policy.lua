@@ -405,8 +405,9 @@ function M.active_speedtest_due(snapshot, uplink, opts)
 		-- Recent enough: keep the fresh result rather than re-test a flapping link.
 		return due, reason
 	end
-	-- Not acknowledged, so the failover re-test still runs when the window ends.
-	if speedtest_min_interval_until(snapshot, rec, now) then return false, 'min_interval' end
+	-- Within the minimum interval a failover keeps the fresh result, as the
+	-- failover damping above does: the path was measured less than an hour ago.
+	if speedtest_min_interval_until(snapshot, rec, now) then return due, reason end
 	return true, 'active_uplink_changed'
 end
 
