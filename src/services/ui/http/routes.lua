@@ -16,17 +16,22 @@ local function split_path(path)
 	return out
 end
 
-local function query_flag(path, name)
+local function query_value(path, name)
 	local query = tostring(path or ''):match('%?([^#]*)')
-	if not query then return false end
+	if not query then return nil end
 	for pair in query:gmatch('[^&]+') do
 		local key, value = pair:match('^([^=]*)=?(.*)$')
 		if key == name then
-			value = tostring(value or ''):lower()
-			return value == '' or value == '1' or value == 'true' or value == 'yes'
+			return value
 		end
 	end
-	return false
+end
+
+local function query_flag(path, name)
+	local value = query_value(path, name)
+	if value == nil then return false end
+	value = value:lower()
+	return value == '' or value == '1' or value == 'true' or value == 'yes'
 end
 
 local function method_of(ctx)
@@ -124,7 +129,8 @@ function M.decode(ctx)
 		if parts[3] == 'follow' or parts[3] == 'tail' then
 			return { kind = 'logs_follow' }
 		end
-		return { kind = 'logs_query', boot = query_flag(path, 'boot') }
+		return { kind = 'logs_query', boot = query_flag(path, 'boot'),
+			min_level = query_value(path, 'min_level'), service = query_value(path, 'service') }
 	end
 
 	if parts[2] == 'monitor' and parts[3] == 'profile' and method == 'POST' then

@@ -142,6 +142,91 @@ generation configuration validation belongs to GSM.
 
 ## GSM Internal Overview
 
+### Successful APN preferences
+
+Each modem accepts an `apn_cache` boolean, inherited from `gsm.data.modems.default`
+and overridden by its matching `known` entry. The default is `true`, including
+when omitted; all target defaults set it explicitly. Setting it to `false`
+disables cache lookup, identity reads for caching, learning and failure eviction
+for that modem. Existing preferences remain available when re-enabled or used
+by another enabled modem. Live configuration changes invalidate pending learning.
+
+```json
+"modems": {
+  "default": { "apn_cache": true },
+  "known": [
+    { "id_field": "imei", "imei": "123456789012345", "apn_cache": false }
+  ]
+}
+```
+
+GSM keeps up to 64 per-SIM preferences, bounded to 64 KiB, using ICCID and the
+SIM's current MCC/MNC, IMSI, SPN and GID1 selection context. A preference is
+learned after the attempted APN has a confirmed `connected` modem state. It
+records the current candidate name, APN and ranking tier; authentication values
+are always taken from the current APN list and are not copied into the cache.
+An already-connected bearer with an unknown APN does not create a preference.
+
+On reconnect, a matching preference moves ahead of equally ranked eligible
+candidates. Explicit custom APN order, higher-priority MVNO matches and
+`apn_rank_cutoff` still apply. Removed/changed APNs and changed SIM selection
+identifiers are cache misses. A failed preferred attempt falls back to the
+normal remaining candidates and evicts that hint; carrier throttling retains
+its existing six-minute backoff. A settle timeout while still `connecting`
+preserves the hint and defers further APN attempts until a subsequent modem
+state transition. SIM/config changes invalidate pending learning.
+A confirmed bearer connection is the learning criterion; Internet reachability
+remains the NET service's responsibility.
+
+A service-owned background worker reads/writes through the artifact-store
+capability (`main`, `require_durable`), whose configured data root is
+`/data/devicecode/artifacts`. The GSM control store holds only a small
+`successful-apns-v1` pointer to the latest committed snapshot. Commit precedes
+pointer publication, and old artifacts retire only after publication succeeds.
+Lost acknowledgements reuse the pending commit; uncertain appends are aborted.
+A crash between commit and pointer publication may leave an unreferenced artifact
+for store maintenance, while the prior snapshot remains usable.
+
+Malformed cache/index content and missing blobs are cache misses. Unavailable
+storage does not gate modem connection: the worker retries, merges successes
+learned while loading, and serializes both modems' updates. Closed write sessions
+are replaced after checking whether their commit already became durable.
+Filesystem errors or damaged provider metadata require the artifact store to
+recover before persistence resumes. Unchanged successful reconnects do not write
+again. ICCID and selection identifiers stay in the cache body and are not added
+to logs or public state. Durable artifact IDs now use Linux kernel UUIDs so
+fresh processes cannot repeat the unseeded Lua PRNG sequence.
+
+The [APN cache on-box benchmark](../tests/integration/onbox/apn_cache/README.md)
+warms durable preferences before comparing alternating disabled/enabled trials.
+It saves per-modem connection timings, APN attempts and cache-hit evidence, and
+restores the original runtime/configuration after the test.
+
+### Connection-critical modem reads
+
+MCC/MNC and operator/access-technology reads use the HAL `network` group.
+Optional `active_band_class` telemetry uses a separate `radio` group and
+`ModemRadioInfo` backend snapshot. A QMI `read_network_info()` therefore requests
+home-network identifiers without waiting for `--nas-get-rf-band-info`; the
+regular information emitter collects the radio group independently of APN
+selection. The public `active_band_class` getter, info schema and timestamps
+remain available.
+
+RF-band queries have a five-second deadline covering output and process exit. A failed or timed-out
+radio query does not prevent network identifiers from being returned and does
+not advance the band's observation timestamp. Backends without radio enrichment
+successfully observe an absent band through the default `read_radio_info()`.
+Subprocess cleanup uses the command's owning fiber scope.
+
+This first Android-inspired efficiency follows AOSP's separation of registration
+polling and radio telemetry: see `SignalStrengthController.java` (`EVENT_POLL_SIGNAL_STRENGTH`)
+and `ServiceStateTracker.java` (`EVENT_PHYSICAL_CHANNEL_CONFIG`) in
+`aosp-telephony`, reference revision `307806916047d68377ff74674f95ca499243e068`.
+RAT policy, APN ranking/MVNO identity reads and PDP reconciliation are unchanged.
+The regression test holds a radio query open for 60 simulated seconds, verifies
+that MCC/MNC return without advancing time, and verifies the radio deadline.
+Actual registration/connection gains still need hardware measurement.
+
 ### Data Structures
 
 - **`configs`**: Holds configurations for modems, indexed by IMEI or device type.

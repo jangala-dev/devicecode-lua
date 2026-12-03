@@ -7,6 +7,8 @@ local op = require "fibers.op"
 local modem_types = require "services.hal.types.modem"
 local process_flags = require "services.hal.backends.modem.process_flags"
 
+local RF_BAND_TIMEOUT_S = 5
+
 -- ---@param status string?
 -- ---@return string card_status
 -- ---@return string error
@@ -157,29 +159,31 @@ end
 ---@return string?
 ---@return string error
 local function read_rf_band_info(identity)
-	local st, _, band_or_err = fibers.run_scope(function()
-		local cmd = exec.command {
-			"qmicli", "-p", "-d", identity.mode_port, "--nas-get-rf-band-info",
-			stdin = "null",
-			stdout = "pipe",
-			stderr = "stdout"
-		}
-		local out, status, code, _, err = fibers.perform(cmd:combined_output_op())
-		if status ~= "exited" or code ~= 0 then
-			error("Failed to execute qmicli command: --nas-get-rf-band-info, reason: " .. tostring(err))
-		end
+	-- Race the entire child scope, including EOF handling, process exit and
+	-- cleanup. Racing combined_output_op directly loses its timer after EOF.
+	local which, st, _, band_or_err = fibers.perform(op.named_choice {
+		response = scope.run_op(function()
+			local cmd = exec.command {
+				"qmicli", "-p", "-d", identity.mode_port, "--nas-get-rf-band-info",
+				stdin = "null",
+				stdout = "pipe",
+				stderr = "stdout"
+			}
+			local out, status, code, _, err = fibers.perform(cmd:combined_output_op())
+			if status ~= "exited" or code ~= 0 then
+				error("Failed to execute qmicli command: --nas-get-rf-band-info, reason: " .. tostring(err))
+			end
 
-		local active_band_class = out:match("Active Band Class:%s*'([^']+)'")
-		if not active_band_class then
-			error("Failed to parse qmicli output: " .. tostring(out))
-		end
-
-		return active_band_class
-	end)
-
-	if st == "ok" then
-		return band_or_err, ""
-	end
+			local active_band_class = out:match("Active Band Class:%s*'([^']+)'")
+			if not active_band_class then
+				error("Failed to parse qmicli output: " .. tostring(out))
+			end
+			return active_band_class
+		end),
+		timeout = sleep.sleep_op(RF_BAND_TIMEOUT_S),
+	})
+	if which == 'timeout' then return nil, 'rf_band_timeout' end
+	if st == "ok" then return band_or_err, "" end
 	return nil, band_or_err or "Unknown error"
 end
 
@@ -400,20 +404,17 @@ local function add_mode_funcs(ModemBackend)
 			return nil, network_err
 		end
 
-		local active_band_class, band_err = read_rf_band_info(self.identity)
-		if band_err ~= "" then
-			-- RF-band data is optional enrichment. A modem can provide a valid home
-			-- network while temporarily failing (or omitting) this NAS response.
-			active_band_class = nil
-		end
+		return modem_types.new.ModemNetworkInfo(info.operator, info.access_techs, mcc, mnc)
+	end
 
-		return modem_types.new.ModemNetworkInfo(
-			info.operator,
-			info.access_techs,
-			mcc,
-			mnc,
-			active_band_class
-		)
+	-- Band telemetry must never be awaited by the network identifiers used to
+	-- select an APN. It is collected independently by the HAL snapshot emitter.
+	---@return ModemRadioInfo?
+	---@return string error
+	function ModemBackend:read_radio_info()
+		local active_band_class, err = read_rf_band_info(self.identity)
+		if err ~= "" then return nil, err end
+		return modem_types.new.ModemRadioInfo(active_band_class)
 	end
 
 	---@return ModemSimInfo?

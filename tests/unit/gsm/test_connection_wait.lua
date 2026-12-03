@@ -44,6 +44,7 @@ function tests.test_connecting_state_settles_at_one_absolute_deadline()
 		time_harness.flush_ticks(20)
 
 		assert(result and result[1] == true and result[2] == '')
+		assert(result[3] == 'connecting', 'Timeout must preserve unresolved connection state')
 		assert(timeout_log and timeout_log.level == 'warn')
 		assert(timeout_log.payload.modem == 'primary')
 	end)

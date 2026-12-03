@@ -593,9 +593,15 @@ function ModemBackend:read_network_info()
 		modem_info.operator,
 		modem_info.access_techs,
 		nil,
-		nil,
 		nil
 	)
+end
+
+-- Providers without radio enrichment successfully observe no active band.
+---@return ModemRadioInfo?
+---@return string error
+function ModemBackend:read_radio_info()
+	return modem_types.new.ModemRadioInfo(nil)
 end
 
 ---@return string[]?

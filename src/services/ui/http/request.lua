@@ -384,6 +384,21 @@ end
 
 local function handle_logs_query(route, owner, deps)
 	local payload = { limit = 200, min_level = 'info' }
+	local levels = { trace = true, debug = true, info = true, warn = true, error = true, fatal = true }
+	if route.min_level ~= nil then
+		if not levels[route.min_level] then
+			perform_response(owner:reply_error_op(400, 'invalid_log_level'))
+			return { status = 'failed', err = 'invalid_log_level' }
+		end
+		payload.min_level = route.min_level
+	end
+	if route.service ~= nil then
+		if #route.service > 64 or not route.service:match('^[%w_.-]+$') then
+			perform_response(owner:reply_error_op(400, 'invalid_log_service'))
+			return { status = 'failed', err = 'invalid_log_service' }
+		end
+		payload.service = route.service
+	end
 	if route and route.boot == true then payload.boot = true end
 	local reply, err = fibers.perform(call_monitor_op(deps, 'query-logs', payload))
 	if reply == nil then
