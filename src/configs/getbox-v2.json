@@ -192,9 +192,9 @@
               }
             },
             "fq_codel": {
-              "flows": 256,
-              "limit": 10240,
-              "memory_limit": "1Mb",
+              "flows": 32,
+              "limit": 1000,
+              "memory_limit": "256Kb",
               "target": "5ms",
               "interval": "100ms"
             }

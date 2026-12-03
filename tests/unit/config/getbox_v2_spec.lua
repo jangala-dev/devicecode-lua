@@ -376,8 +376,10 @@ function T.getbox_v2_net_renders_lan_bridge_wired_wan_and_one_modem()
 		eq(count('htb rate 6mbit ceil 6mbit'), 254, 'upload: peak rate')
 		eq(count('match ip dst 172.28.1.', '/32 flowid'), 254, 'download: per-host filters')
 		eq(count('match ip src 172.28.1.', '/32 flowid'), 254, 'upload: per-host filters')
-		eq(count('fq_codel limit 10240 flows 256 target 5ms interval 100ms memory_limit 1Mb'), 508,
-			'fq_codel leaves use V1 sizing')
+		-- Small leaves: each holds one host's flows at up to 8 Mbit, and 508
+		-- of them must fit in V2's RAM (flows 256 took ~16 MB of slab).
+		eq(count('fq_codel limit 1000 flows 32 target 5ms interval 100ms memory_limit 256Kb'), 508,
+			'fq_codel leaves sized for V2 RAM')
 		ok(#shaper_cmds > 0, 'shaping emits tc commands')
 		provider:terminate('test complete')
 	end)
