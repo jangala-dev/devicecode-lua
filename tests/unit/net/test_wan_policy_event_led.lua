@@ -355,4 +355,94 @@ function tests.test_speedtest_wakes_cover_every_tested_online_uplink()
 	eq(wakes(40).modem_primary, nil, 'offline uplinks are not timed')
 end
 
+-- At most one attempt per uplink per min_interval_s (default an hour), from
+-- the start of the last attempt, whatever makes the uplink due.
+local function tested_at(s, uplink_id, started_at)
+	local rec = keyed_success(s, uplink_id, 80, started_at + 4)
+	rec.started_at = started_at
+	s.wan_runtime.speedtests[uplink_id] = rec
+	return rec
+end
+
+function tests.test_address_change_waits_for_the_minimum_interval()
+	local s = snapshot()
+	tested_at(s, 'wan', 100)
+	s.backhaul.uplinks.wan.path_address.address = '198.51.100.7'
+	local wan = uplinks_by_id(s).wan
+	local due, reason = policy.speedtest_due(s, wan, { generation = 1, now = 100 + 600 })
+	eq(due, false, 'an address change ten minutes later is held back')
+	eq(reason, 'min_interval')
+	due, reason = policy.speedtest_due(s, wan, { generation = 1, now = 100 + 3600 })
+	eq(due, true, 'due once the hour has passed')
+	eq(reason, 'path_changed_ip')
+end
+
+function tests.test_failure_retry_waits_for_the_minimum_interval()
+	local s = snapshot()
+	local key = assert(policy.measurement_key(s, uplinks_by_id(s).wan))
+	s.wan_runtime.speedtests.wan = {
+		state = 'failed', ok = false, generation = 1, measurement_key = key,
+		started_at = 100, completed_at = 110, failure_count = 1, retry_after = 120,
+	}
+	local wan = uplinks_by_id(s).wan
+	local due, reason = policy.speedtest_due(s, wan, { generation = 1, now = 130 })
+	eq(due, false, 'retry_after has passed but the hour has not')
+	eq(reason, 'min_interval')
+	due, reason = policy.speedtest_due(s, wan, { generation = 1, now = 100 + 3600 })
+	eq(due, true)
+	eq(reason, 'due')
+end
+
+function tests.test_minimum_interval_keeps_a_fresh_result_fresh()
+	local s = snapshot()
+	tested_at(s, 'wan', 100)
+	local due, reason = policy.speedtest_due(s, uplinks_by_id(s).wan, { generation = 1, now = 200 })
+	eq(due, false)
+	eq(reason, 'fresh_same_path', 'a fresh result is still reported as fresh, not held back')
+end
+
+function tests.test_minimum_interval_does_not_hold_back_an_untested_uplink()
+	local s = snapshot()
+	local due, reason = policy.speedtest_due(s, uplinks_by_id(s).wan, { generation = 1, now = 10 })
+	eq(due, true, 'no record, for example after a restart')
+	eq(reason, 'due')
+end
+
+function tests.test_zero_minimum_interval_restores_immediate_retests()
+	local s = snapshot()
+	s.wan.load_balancing.speedtests.min_interval_s = 0
+	tested_at(s, 'wan', 100)
+	s.backhaul.uplinks.wan.path_address.address = '198.51.100.7'
+	local due, reason = policy.speedtest_due(s, uplinks_by_id(s).wan, { generation = 1, now = 110 })
+	eq(due, true)
+	eq(reason, 'path_changed_ip')
+	eq(policy.speedtest_min_interval_s(s), 0)
+	s.wan.load_balancing.speedtests.min_interval_s = nil
+	eq(policy.speedtest_min_interval_s(s), 3600, 'defaults to an hour')
+end
+
+function tests.test_minimum_interval_holds_back_a_failover_retest()
+	local s = snapshot()
+	s.wan.load_balancing.speedtests.failover_retest_min_s = 0
+	s.wan_runtime.active_speedtest = { uplink_id = 'modem_primary' }
+	tested_at(s, 'wan', 100)
+	local wan = uplinks_by_id(s).wan
+	local due, reason = policy.active_speedtest_due(s, wan, { generation = 1, now = 700 })
+	eq(due, false, 'traffic moving back within the hour keeps the fresh result')
+	eq(reason, 'fresh_same_path', 'kept and acknowledged, as failover damping does')
+	due, reason = policy.active_speedtest_due(s, wan, { generation = 1, now = 100 + 3600 })
+	eq(due, true)
+	eq(reason, 'active_uplink_changed')
+end
+
+function tests.test_speedtest_wakes_when_the_minimum_interval_ends()
+	local s = snapshot()
+	tested_at(s, 'wan', 100)
+	s.backhaul.uplinks.wan.path_address.address = '198.51.100.7'
+	local wakes = policy.speedtest_wakes(s, 700)
+	eq(#wakes, 1)
+	eq(wakes[1].uplink_id, 'wan')
+	eq(wakes[1].wake_at, 100 + 3600, 'the held-back test runs when the hour ends')
+end
+
 return tests
