@@ -99,6 +99,39 @@ Changing this setting does not immediately disconnect an already connected modem
 it is enforced the next time an autoconnecting modem is disabled. Modems with
 autoconnect disabled are not reconfigured or restarted.
 
+### AT command ownership
+
+AT callers use `services.hal.backends.modem.at.send_op(port, command, opts)`.
+The modemcard manager starts and binds a scoped `at_proxy`, following the UCI
+manager's explicit lifetime ownership. One bounded FIFO worker serves each
+canonical serial-port path, so different drivers and fibers share a port while
+separate modems can progress concurrently. The default queue capacity is 16
+waiting commands per port; a full queue returns `AT proxy busy` without dispatch.
+Queued requests whose callers cancel are skipped; their bounded mailbox slots
+are released when the worker reaches those entries. Request options are copied
+at admission.
+
+`opts.timeout_s` defaults to 10 seconds and starts when the worker begins the
+exchange, excluding time spent in the queue. Caller/RPC deadlines can still
+cancel a wait while queued. A timeout returns
+`nil, 'at_command_timeout'` to the caller. The worker retains its original reader
+and consumes the final response before starting another command. Cancelling an
+active caller also abandons only its wait. A modem that never supplies a final
+response keeps that port occupied until its I/O ends or the proxy owner shuts
+down; reopening readers or blindly retrying would risk assigning a late reply to
+a different command. The RM520 firmware reader consumes the final `OK` as well as
+the version line.
+
+Standalone tools must explicitly create/start/bind a proxy under their lifetime
+scope and perform `proxy:shutdown_op()` before normal completion. Owner
+cancellation closes active exchanges and wakes pending callers. Rebinding waits
+until the previous proxy has finished closing its readers. The low-level
+`at_transport` module is reserved for the proxy and transport tests.
+
+This coordinates Devicecode callers within one process. ModemManager and other
+processes opening the same port remain independent owners; selecting the second
+reported AT port does not reserve it exclusively for Devicecode.
+
 ### Cellular generations
 
 Within the existing `devicecode.config/gsm/1` schema, modem defaults and individual
