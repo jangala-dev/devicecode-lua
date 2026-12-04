@@ -1,125 +1,84 @@
-package.path = '/usr/lib/lua/?.lua;/usr/lib/lua/?/init.lua;' .. package.path
-
-local file  = require 'fibers.io.file'
+-- ModemManager owns AT framing, serialisation with its own operations, and
+-- terminal responses. Devicecode only submits a scoped mmcli D-Bus request.
 local scope = require 'fibers.scope'
+local exec = require 'fibers.io.exec'
+local flags = require 'services.hal.backends.modem.process_flags'
+local M = {}
 
 ---@alias ATCommand string
----@alias SerialPortPath string
 ---@alias ATResponseLine string
 
----@class ATTerminalPattern
----@field pattern string  Lua pattern matched against trimmed lines
----@field is_error boolean  When true the matched line is returned as an error string
-
 ---@class ATSendOpts
----@field terminal_patterns ATTerminalPattern[]?
----@field on_dispatch fun()? Called immediately before the command write is attempted.
----@field timeout_s number? Proxy exchange deadline after dequeue (default 10 seconds).
----@field queue_timeout_s number? Maximum queue wait before dispatch (default 30 seconds).
----@field on_admitted fun()? Proxy hook after successful queue admission.
+---@field on_dispatch fun()? Called before attempting submission to ModemManager, not proof of a serial write.
+---@field timeout_s number? AT command deadline in seconds (default 10).
+---@field queue_timeout_s number? Proxy queue wait deadline (default 30).
+---@field on_admitted fun()? Proxy hook after queue admission.
 
--- Internal serial executor. It has no admission queue or command deadline;
--- production callers use modem.at so the scoped proxy owns the exchange.
-
----@param input string
----@return string
-local function trim(input)
-	-- Pattern matches non-printable characters and spaces at the start and end of the string
-	-- %c matches control characters, %s matches all whitespace characters
-	-- %z matches the character with representation 0x00 (NUL byte)
-	return (input:gsub("^[%c%s%z]+", ""):gsub("[%c%s%z]+$", ""))
+function M.address(value)
+	if type(value) ~= 'string' then return nil end
+	local id = value:match('^/org/freedesktop/ModemManager1/Modem/(%d+)$') or value:match('^(%d+)$')
+	if not id then return nil end
+	-- Numeric aliases identify the same object without converting through a
+	-- floating-point number or selecting "any" modem after re-enumeration.
+	id = id:gsub('^0+', '')
+	return '/org/freedesktop/ModemManager1/Modem/' .. (id ~= '' and id or '0')
 end
 
----@class AT
-local at = {}
+local function failure(output)
+	local domain = output:match('GDBus%.Error:org%.freedesktop%.ModemManager1%.Error%.([%w_.]+):')
+	if domain == 'Core.Unauthorized' and output:find('only allowed in debug mode', 1, true) then
+		return nil, 'at_mm_debug_required'
+	elseif domain == 'Serial.ResponseTimeout' or domain == 'Core.Timeout'
+		or output:find('org.freedesktop.DBus.Error.NoReply:', 1, true) then
+		return nil, 'at_command_timeout'
+	elseif domain == 'Core.NotFound' or output:find('org.freedesktop.DBus.Error.UnknownObject:', 1, true)
+		or output:find("couldn't find modem", 1, true) then
+		return nil, 'at_mm_modem_unavailable'
+	end
+	local rejection = domain and (domain:match('^MobileEquipment%.([%w_]+)$') or domain:match('^Message%.([%w_]+)$'))
+	if rejection then return {}, rejection end
+	-- Diagnostics can contain APNs and complete setting commands. Return only
+	-- the typed error, never raw output/argv, to callers and service logs.
+	return nil, domain and 'at_mm_error:' .. domain or 'at_mm_command_failed'
+end
 
----Return an Op that sends an AT command and collects response lines until a
----terminal line is hit.
----
----The Op yields `(lines, err)`:
---- - On success: `lines` is a list of non-empty response lines, `err` is nil.
---- - On AT error: `lines` is the accumulated lines so far, `err` is a string
----   (`'error'`, or the numeric/textual error suffix from +CME/+CMS).
---- - On cancellation (e.g. the op loses a race against a timeout): `lines` is
----   nil, `err` is `'cancelled'`. The port is closed as part of losing the race.
----
----`opts.terminal_patterns` is an optional list of additional terminal patterns.
----Each entry is `{ pattern = string, is_error = bool }`. When a trimmed line
----matches, that line is appended to `lines` and the op completes. If `is_error`
----is true, the matched line is also returned as `err`.
----
----@param port SerialPortPath
----@param command ATCommand
----@param opts ATSendOpts?
----@return Op  -- yields (ATResponseLine[]?, string?)
-function at.send_op(port, command, opts)
-	local terminal_patterns = (opts and opts.terminal_patterns) or {}
-	local on_dispatch = opts and opts.on_dispatch
-
+function M.send_op(address, command, opts)
+	opts = opts or {}
 	return scope.run_op(function(s)
-		local reader, rd_err = file.open(port, "r")
-		if not reader then
-			return nil, "error opening AT read port: " .. rd_err
+		address = M.address(address)
+		if not address then return nil, 'ModemManager object address required' end
+		if type(command) ~= 'string' or command == '' or command:find('[\r\n%z]') then
+			return nil, 'AT command must be a nonempty single line'
 		end
-
-		-- Finalisers cannot wait for a graceful stream close.
-		s:finally(function() reader:terminate('AT command finished') end)
-
-		local writer, wr_err = file.open(port, "w")
-		if not writer then
-			return nil, "error opening AT write port: " .. wr_err
+		local timeout = opts.timeout_s or 10
+		if type(timeout) ~= 'number' or timeout <= 0 or timeout ~= timeout or timeout >= math.huge then
+			return nil, 'AT timeout must be finite and positive'
 		end
-		s:finally(function() writer:terminate('AT command finished') end)
-
-		if on_dispatch then on_dispatch() end
-		local written, write_err = writer:write(command .. '\r')
-		if not written then
-			return nil, "error writing AT command: " .. tostring(write_err)
+		-- mmcli 1.22 subtracts one second from the D-Bus client timeout to
+		-- obtain the AT timeout. The proxy separately bounds local waiting.
+		local cmd = exec.command {
+			'mmcli', '-m', address, '--timeout=' .. tostring(math.ceil(timeout) + 1), '--command=' .. command,
+			stdin = 'null', stdout = 'pipe', stderr = 'stdout',
+			flags = flags.owned_monitor_flags(), shutdown_grace = 0.1,
+		}
+		if opts.on_dispatch then opts.on_dispatch() end
+		local output, status, code = s:perform(cmd:combined_output_op())
+		if status ~= 'exited' or code ~= 0 then return failure(output or '') end
+		-- --command uses this framing even with -J in mmcli 1.22. Capture
+		-- greedily to preserve embedded apostrophes and multiline responses.
+		local payload = output:match("^response: '(.*)'[\r\n]*$")
+		if payload == nil then return nil, 'at_mm_invalid_response' end
+		local lines = {}
+		for line in payload:gmatch('[^\r\n]+') do
+			line = line:gsub('^[%c%s%z]+', ''):gsub('[%c%s%z]+$', '')
+			if line ~= '' then lines[#lines + 1] = line end
 		end
-		local closed, close_err = writer:close()
-		if not closed then
-			return nil, "error flushing AT command: " .. tostring(close_err)
-		end
-
-		local res = {}
-		while true do
-			local line, read_err = s:perform(reader:read_line_op())
-
-			if not line then
-				return nil, read_err or "unknown error"
-			end
-
-			line = trim(line)
-
-			-- Built-in terminals
-			if line:find("^OK$") then
-				return res, nil
-			elseif line:find("^ERROR$") then
-				return res, "error"
-			else
-				local error_code = line:match("^%+CME ERROR:%s*(.+)$")
-								or line:match("^%+CMS ERROR:%s*(.+)$")
-				if error_code then
-					return res, error_code
-				end
-			end
-
-			-- User-supplied terminal patterns
-			for _, tp in ipairs(terminal_patterns) do
-				if line:find(tp.pattern) then
-					table.insert(res, line)
-					return res, tp.is_error and line or nil
-				end
-			end
-
-			if #line > 0 then table.insert(res, line) end
-		end
-	end):wrap(function(st, _report, a, b)
-		if st == 'ok' then return a, b end
-		if st == 'cancelled' then return nil, 'cancelled' end
-		-- 'failed': a is the primary error string
-		return nil, a or "AT command failed"
+		return lines, nil
+	end):wrap(function(status, _, lines, err)
+		if status == 'cancelled' then return nil, 'cancelled' end
+		if status ~= 'ok' then return nil, 'at_mm_command_failed' end
+		return lines, err
 	end)
 end
 
-return at
+return M
