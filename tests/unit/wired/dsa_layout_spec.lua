@@ -1,0 +1,65 @@
+local bind = require 'services.wired.layout'
+local compiler = require 'services.net.wired_layout'
+local tablex = require 'shared.table'
+local T = {}
+local function eq(a,b) assert(a == b, tostring(a) .. ' ~= ' .. tostring(b)) end
+local function fixture()
+	local intent = { wired = { bridge = 'br-ports' }, segments = {
+		adm = { vlan = { id = 8 } }, jng = { kind = 'user', vlan = { id = 32 } },
+		int = { vlan = { id = 100 } }, wan = { kind = 'wan' },
+	}, interfaces = { wan = { endpoint = { ifname = 'eth1' } } } }
+	local layout = { schema = bind.SCHEMA, rev = 1, ports = {} }
+	for i, a in ipairs({ { mode = 'access', segment = 'jng' }, { mode = 'access', segment = 'adm' },
+		{ mode = 'trunk', native_segment = 'int', segments = { 'adm','jng' } },
+		{ mode = 'trunk', native_segment = 'int', segments = { 'adm','jng' } } }) do
+		layout.ports['lan-' .. i] = { device = 'lan' .. i, attachment = a }
+	end
+	layout.ports.wan = { device = 'eth1', attachment = { mode = 'access', segment = 'wan' } }
+	return intent, layout
+end
+function T.compiles_bigbox_equivalent_membership_without_mutating_inputs()
+	local intent, layout = fixture()
+	local before = tablex.deep_copy(intent)
+	local out = assert(compiler.compile(intent, layout))
+	eq(table.concat(out.switch.vlans[8], ','), 'lan2:u*,lan3:t,lan4:t')
+	eq(table.concat(out.switch.vlans[32], ','), 'lan1:u*,lan3:t,lan4:t')
+	eq(table.concat(out.switch.vlans[100], ','), 'lan3:u*,lan4:u*')
+	eq(out.interfaces.jng.members[1], 'br-ports.32')
+	eq(out.interfaces.wan.endpoint.ifname, 'eth1')
+	assert(tablex.deep_equal(before, intent))
+	assert(not out.switch.vlans[1] and not out.switch.vlans[4])
+end
+function T.requires_layout_only_for_opted_in_targets()
+	local intent = fixture()
+	eq(select(2, compiler.compile(intent)), 'wired_layout_missing')
+	intent.wired = nil
+	assert(compiler.compile(intent))
+end
+function T.rejects_reserved_duplicate_and_missing_vlan_bindings()
+	for _, device in ipairs({ 'eth0', 'wwan', 'lan1;reboot', 'br-ports' }) do
+		local intent, layout = fixture(); layout.ports['lan-1'].device = device
+		assert(not compiler.compile(intent, layout))
+	end
+	local intent, layout = fixture(); layout.ports['lan-2'].device = 'lan1'
+	assert(not compiler.compile(intent, layout))
+	intent, layout = fixture(); intent.segments.adm.vlan = nil
+	assert(not compiler.compile(intent, layout))
+	intent, layout = fixture(); intent.segments.adm.vlan.id = 32
+	assert(not compiler.compile(intent, layout))
+	intent, layout = fixture(); intent.interfaces.legacy = { members = { 'lan1' } }
+	assert(not compiler.compile(intent, layout))
+end
+function T.disabled_ports_have_no_membership_and_wan_cannot_be_disabled_accidentally()
+	local intent, layout = fixture(); layout.ports['lan-1'].enabled = false
+	local out = assert(compiler.compile(intent, layout))
+	eq(table.concat(out.switch.vlans[32], ','), 'lan3:t,lan4:t')
+	layout.ports.wan.enabled = false
+	assert(not compiler.compile(intent, layout))
+end
+function T.binds_without_observed_network_state_and_rejects_missing_assembly()
+	local intent = { rev = 3, surfaces = { p = { enabled = true, attachment = { mode = 'access', segment = 'jng' } } } }
+	assert(not bind.bind(intent, {}))
+	local out = assert(bind.bind(intent, { surfaces = { p = { component = 'switch-main', observed_surface = 'lan1' } } }))
+	eq(out.rev, 3); eq(out.ports.p.device, 'lan1')
+end
+return T
