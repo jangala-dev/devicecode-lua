@@ -1096,4 +1096,42 @@ function T.wired_counter_uses_scalar_namespace_and_delta_pipeline()
 	end, { timeout = 3 })
 end
 
+function T.wired_rich_switch_sample_reaches_metrics_for_every_port()
+	runfibers.run(function(scope)
+		local clock = new_test_clock()
+		scope:finally(function() clock:restore() end)
+		local bus = make_bus()
+		local conn = bus:connect()
+		conn:retain({ 'cap', 'fs', 'credentials', 'state' }, 'added')
+		start_mock_hal(conn, scope)
+		conn:retain({ 'state', 'time', 'synced' }, true)
+		local sub = conn:subscribe({ 'obs', 'v1', 'metrics', 'output', '#' }, { queue_len = 2000 })
+		conn:retain({ 'cfg', 'metrics' }, bus_pipeline_config('wired_counter', 0.1, { { type = 'DeltaValue' } }))
+		local running = start_metrics(bus, scope)
+		flush_ticks()
+		local emitter = require 'services.wired.metrics'
+		local svc = require('devicecode.service_base').new(bus:connect(), { name = 'wired' })
+		local snap = { surfaces = {}, counters = {} }
+		for n = 1, 10 do
+			local id = 'port' .. n
+			snap.surfaces[id] = { source = { component = 'sw', observed_surface = id },
+				availability = { state = 'available' } }
+			local values = {}; for field = 1, 60 do values['counter' .. field] = 100 end
+			snap.counters[id] = { counters = { rx = values, sampled_at = 1 } }
+		end
+		emitter.emit(svc, snap, emitter.new(), 1)
+		local seen, count = {}, 0
+		for _ = 1, 20 do
+			clock:advance(0.05); flush_ticks(100)
+			for _, message in ipairs(drain_non_status(sub, 2000)) do
+				local key = table.concat(message.topic, '.')
+				if not seen[key] then seen[key], count = true, count + 1 end
+			end
+			if count == 600 then break end
+		end
+		assert(count == 600, 'all 600 per-port counter endpoints must survive ingress; got ' .. count)
+		stop_scope(running)
+	end, { timeout = 3 })
+end
+
 return T

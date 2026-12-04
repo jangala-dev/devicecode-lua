@@ -547,4 +547,22 @@ function T.getbox_v2_wired_surfaces_bind_to_live_dsa_observations_without_violat
 	end, { timeout = 3.0 })
 end
 
+function T.getbox_v2_switch_bridge_cannot_collide_with_generated_segment_bridge()
+	runfibers.run_auto(function()
+		local doc = load_doc()
+		doc.net.data.wired.bridge = 'br-jng'
+		local provider = openwrt_provider(doc, {})
+		local plan = fibers.perform(provider:plan_op({ intent = realised_intent(doc) }))
+		ok(plan.ok, plan.err)
+		local seen = {}
+		for _, change in ipairs(plan.plan.raw_changes.network) do
+			if change.option == 'name' and change.value then
+				ok(not seen[change.value], 'Linux device names must be unique: ' .. change.value)
+				seen[change.value] = true
+			end
+		end
+		provider:terminate('test done')
+	end)
+end
+
 return T
