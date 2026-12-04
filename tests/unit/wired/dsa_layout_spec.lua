@@ -62,4 +62,20 @@ function T.binds_without_observed_network_state_and_rejects_missing_assembly()
 	local out = assert(bind.bind(intent, { surfaces = { p = { component = 'switch-main', observed_surface = 'lan1' } } }))
 	eq(out.rev, 3); eq(out.ports.p.device, 'lan1')
 end
+function T.rejects_direct_wan_as_switch_port()
+	local intent, layout = fixture()
+	layout.ports.wan.attachment = { mode = 'access', segment = 'jng' }
+	assert(not compiler.compile(intent, layout), 'WAN must never become a switch slave')
+end
+function T.rejects_duplicate_generated_vlan_device_ownership()
+	local intent, layout = fixture()
+	intent.interfaces.legacy = { kind = 'bridge', members = { 'br-ports.32' } }
+	assert(not compiler.compile(intent, layout), 'VLAN device must have one bridge owner')
+end
+function T.rejects_reserved_or_existing_endpoint_bridge_names()
+	for _, name in ipairs({ 'eth0', 'wwan' }) do assert(not compiler.normalise({ bridge = name })) end
+	local intent, layout = fixture()
+	intent.wired.bridge = 'eth1'
+	assert(not compiler.compile(intent, layout), 'bridge must not replace WAN endpoint')
+end
 return T
