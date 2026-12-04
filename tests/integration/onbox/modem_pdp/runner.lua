@@ -251,11 +251,9 @@ end
 ---@return nil
 function Runner:rollback()
 	print('Rolling back the original runtime and configuration')
-	local resumed, resume_err = pcall(function() self.modems:resume_manager() end)
 	self.runtime:restore_runtime()
 	local reset, reset_err = pcall(function() self.modems:clean_boot(self.targets) end)
 	if next(self.original_pids) then self.runtime:service('start') end
-	if not resumed then error(resume_err, 0) end
 	if not reset then error(reset_err, 0) end
 end
 
