@@ -112,15 +112,27 @@ are released when the worker reaches those entries. Request options are copied
 at admission.
 
 `opts.timeout_s` defaults to 10 seconds and starts when the worker begins the
-exchange, excluding time spent in the queue. Caller/RPC deadlines can still
-cancel a wait while queued. A timeout returns
-`nil, 'at_command_timeout'` to the caller. The worker retains its original reader
-and consumes the final response before starting another command. Cancelling an
-active caller also abandons only its wait. A modem that never supplies a final
-response keeps that port occupied until its I/O ends or the proxy owner shuts
-down; reopening readers or blindly retrying would risk assigning a late reply to
-a different command. The RM520 firmware reader consumes the final `OK` as well as
-the version line.
+exchange. `opts.queue_timeout_s` separately bounds queue waiting to 30 seconds
+by default; an expired request returns `at_queue_timeout` and never dispatches.
+Caller/RPC cancellation withdraws queued work and abandons only the wait for an
+active command, whose worker still owns the exchange.
+
+A command timeout returns `nil, 'at_command_timeout'`. The worker allows 100 ms
+for the original reader to drain a late terminal. If none arrives, it closes and
+joins that exchange before probing `AT` with one recovery reader. Recovery
+requires two acknowledged probes, each followed by 500 ms without response
+activity; known registration and Quectel URCs do not restart that quiet interval.
+Each probe waits up to one second, within a total recovery budget of 10 seconds
+including writes. Failed recovery returns `at_recovery_failed` to pending
+requests. A later request retries recovery before its command can dispatch.
+Recovery never retries the original command or changes its timeout result.
+
+This is a best-effort resynchronisation heuristic: arbitrarily delayed replies
+can remain ambiguous, and another process may consume a response. Logs record
+command timeouts and recovery start, success and failure without command
+arguments. Modem port information publishes before optional identity/firmware
+refreshes, so a firmware lookup cannot hide the network interface from GSM/NET.
+The RM520 firmware reader consumes the final `OK` as well as the version line.
 
 Standalone tools must explicitly create/start/bind a proxy under their lifetime
 scope and perform `proxy:shutdown_op()` before normal completion. Owner
