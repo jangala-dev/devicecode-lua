@@ -104,27 +104,37 @@ function T.quiet_gauges_refresh_without_waiting_to_report_meaningful_changes()
 	assert(ok, err)
 end
 
-function T.mcu_profiles_keep_their_current_cadence_but_filter_stable_allocation()
+function T.mcu_profiles_share_allocation_filtering_and_refresh()
 	local original_now = runtime.now
 	local now = 0
 	runtime.now = function() return now end
 	local ok, err = pcall(function()
-		local cm = pipelines('bigbox-v1-cm').alloc.pipeline
-		local cm2 = pipelines('bigbox-v1-cm-2').alloc.pipeline
-		local cm_state, cm2_state = cm:new_state(), cm2:new_state()
-		local _, short = cm:run(90000, cm_state)
-		assert(short, 'existing one-minute allocation cadence starts after one minute')
-		cm2:run(220000, cm2_state)
-		now = 60
-		assert(select(2, cm:run(90000, cm_state)) == false)
-		assert(select(2, cm2:run(220000, cm2_state)) == false)
-		now = 120
-		assert(select(2, cm:run(90200, cm_state)) == true, 'CM small changes should be suppressed')
-		assert(select(2, cm2:run(265000, cm2_state)) == false, 'CM-2 allocation cycles remain visible')
-		now = 180
-		assert(select(2, cm:run(95000, cm_state)) == false, 'CM accumulated growth must pass')
-		now = 1080
-		assert(select(2, cm:run(95000, cm_state)) == false, 'CM stable allocation must refresh')
+		for _, profile in ipairs({ 'bigbox-v1-cm', 'bigbox-v1-cm-2' }) do
+			now = 0
+			local pipeline = pipelines(profile).alloc.pipeline
+			local state = pipeline:new_state()
+			assert(select(2, pipeline:run(90000, state)) == true,
+				profile .. ' allocation cadence starts after one minute')
+			now = 60
+			assert(select(2, pipeline:run(90000, state)) == false)
+			now = 120
+			assert(select(2, pipeline:run(90200, state)) == true,
+				profile .. ' small changes should be suppressed')
+			now = 180
+			assert(select(2, pipeline:run(95000, state)) == false,
+				profile .. ' accumulated growth must pass')
+			now = 240
+			assert(select(2, pipeline:run(140000, state)) == false,
+				profile .. ' large allocation cycles must remain visible')
+			now = 300
+			assert(select(2, pipeline:run(95000, state)) == false,
+				profile .. ' allocation recovery must pass')
+			now = 1140
+			assert(select(2, pipeline:run(95000, state)) == true)
+			now = 1200
+			assert(select(2, pipeline:run(95000, state)) == false,
+				profile .. ' stable allocation must refresh')
+		end
 	end)
 	runtime.now = original_now
 	assert(ok, err)
