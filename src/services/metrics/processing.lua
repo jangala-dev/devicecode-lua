@@ -36,8 +36,10 @@ local runtime = require 'fibers.runtime'
 -- DiffTrigger
 -------------------------------------------------------------------------------
 
---- Passes a value only when the change from the last-published value exceeds a
---- threshold.  Three diff methods are supported:
+--- Passes a value when its change from the last-accepted value reaches a
+--- threshold, or an optional max_interval expires. Refresh is evaluated only
+--- on actual input samples and never delays a qualifying change.
+--- Three diff methods are supported:
 ---   "absolute"   - abs(curr - last) >= threshold
 ---   "percent"    - abs((curr - last) / last) * 100 >= threshold
 ---   "any-change" - curr ~= last
@@ -46,6 +48,7 @@ local runtime = require 'fibers.runtime'
 ---@field threshold  number
 ---@field diff_fn    function
 ---@field config     table
+---@field max_interval number?
 local DiffTrigger = {}
 DiffTrigger.__index = DiffTrigger
 
@@ -55,6 +58,11 @@ local function check_diff_args_valid(config)
 	end
 	if config.diff_method ~= 'any-change' and type(config.threshold) ~= 'number' then
 		return 'Threshold must be a number'
+	end
+	local interval = config.max_interval
+	if interval ~= nil and (type(interval) ~= 'number' or interval <= 0
+		or interval == math.huge or interval ~= interval) then
+		return 'Max interval must be a finite positive number'
 	end
 end
 
@@ -68,6 +76,7 @@ function DiffTrigger.new(config)
 	local self = setmetatable({}, DiffTrigger)
 	self.config = config
 	self.threshold = config.threshold
+	self.max_interval = config.max_interval
 
 	local dm = config.diff_method
 	if dm == 'absolute' then
@@ -94,6 +103,7 @@ function DiffTrigger:new_state()
 		empty    = (self.config.initial_val == nil),
 		last_val = self.config.initial_val or 0,
 		curr_val = nil,
+		next_refresh = self.max_interval and (runtime.now() + self.max_interval) or nil,
 	}
 end
 
@@ -104,9 +114,12 @@ end
 ---@return string? error
 function DiffTrigger:run(value, state)
 	state.curr_val = value
-	if state.empty or self.diff_fn(state.curr_val, state.last_val, self.threshold) then
+	local tnow = self.max_interval and runtime.now()
+	local refresh_due = tnow and tnow >= state.next_refresh
+	if state.empty or refresh_due or self.diff_fn(state.curr_val, state.last_val, self.threshold) then
 		state.last_val = value
 		state.empty = false
+		state.next_refresh = tnow and (tnow + self.max_interval) or nil
 		return value, false, nil
 	end
 	return nil, true, nil

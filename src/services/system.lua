@@ -2,9 +2,10 @@
 --
 -- System Service
 --
--- Two long-running fibers:
+-- Three long-running fibers:
 --   • System Main   — config, alarm management, shutdown orchestration
 --   • System Sysinfo — periodic metrics reporting via HAL capabilities
+--   • Cloud heartbeat — liveness independent of configuration and sensor reads
 --
 -- All hardware interaction is through HAL capability RPCs on the bus.
 -- No direct file reads or exec calls are performed here.
@@ -238,6 +239,17 @@ local function publish_system_metric(svc, metric_key, value)
 		value = value
 	})
 	return true
+end
+
+
+-- A constant value needs an unfiltered pipeline: any-change would send it once.
+-- Keep this separate from sysinfo so slow/missing capabilities cannot stop it.
+-- Refresh twice per publish period so publisher phase does not age it by a minute.
+local function cloud_heartbeat_fiber(_, svc)
+	while true do
+		publish_system_metric(svc, 'heartbeat', 1)
+		sleep.sleep(30)
+	end
 end
 
 
@@ -765,6 +777,7 @@ function SystemService.start(conn, opts)
 
 	-- Spawn Sysinfo first so it is ready to receive from report_period_ch.
 	fibers.current_scope():spawn(sysinfo_fiber, svc, report_period_ch)
+	fibers.current_scope():spawn(cloud_heartbeat_fiber, svc)
 
 	svc:running()
 	svc:obs_log('debug', 'service running')
@@ -774,6 +787,7 @@ function SystemService.start(conn, opts)
 end
 
 SystemService._test = {
+	cloud_heartbeat_fiber = cloud_heartbeat_fiber,
 	publish_platform_identity_metrics = publish_platform_identity_metrics,
 	read_platform_identity = read_platform_identity,
 	publish_sysinfo_metrics = publish_sysinfo_metrics,
