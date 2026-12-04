@@ -5,6 +5,7 @@ local tablex = require 'shared.table'
 local command = require 'services.hal.backends.wired.command'
 local parse = require 'services.hal.backends.wired.dsa_observation'
 local contract = require 'services.hal.backends.wired.contract'
+local safe = require 'coxpcall'
 local M = {}
 local Provider = {}; Provider.__index = Provider
 local GROUPS = { panel = true, counters = true, vlan = true, lldp = true }
@@ -60,7 +61,7 @@ function Provider:panel()
 		local text, err = self:read({ 'ubus', 'call', 'network.device', 'status', assert(cjson.encode({ name = port })) })
 		local row = text and cjson.decode(text)
 		local s = surface(self, port)
-		if type(row) ~= 'table' or row.present == false then
+		if type(row) ~= 'table' or row.present ~= true or type(row.carrier) ~= 'boolean' then
 			s.link, s.availability = {}, { state = 'unavailable', reason = err or 'device_status_missing' }
 			failures[#failures + 1] = port
 		else
@@ -103,7 +104,7 @@ function Provider:vlan()
 	local failures = {}
 	for _, port in ipairs(self.ports) do
 		local s = surface(self, port)
-		if port == 'eth1' then
+		if port == 'eth1' and links and links[port] and not links[port].master then
 			s.attachment = { mode = 'none' } -- direct WAN: no switch VLAN/PVID is invented
 		elseif rows and links and links[port] and links[port].master == self.bridge and rows[port] then
 			s.attachment = tablex.deep_copy(rows[port])
@@ -147,7 +148,21 @@ function Provider:observe_groups_op(req)
 			wanted[group] = true
 		end
 		for _, group in ipairs({ 'panel', 'counters', 'vlan', 'lldp' }) do
-			if wanted[group] then self[group](self) end
+			if wanted[group] then
+				local ran, err = safe.pcall(self[group], self)
+				if not ran then
+					group_error(self, group, err)
+					if group == 'counters' then self.cache.counters = {}
+					elseif group == 'lldp' then self.cache.topology = { lldp_neighbor = {} }
+					else
+						for _, port in ipairs(self.ports) do
+							local s = surface(self, port)
+							s[group == 'panel' and 'link' or 'attachment'] = {}
+							if group == 'panel' then s.availability = { state = 'unavailable', reason = tostring(err) } end
+						end
+					end
+				end
+			end
 		end
 		local result = tablex.deep_copy(self.cache)
 		result.ok, result.provider_id = true, self.id

@@ -88,4 +88,40 @@ function T.rejects_unsafe_provider_configuration_and_unknown_groups()
 	end)
 end
 
+function T.readback_rejects_unexpected_wan_bridge_slave()
+	local rows = assert(parse.vlans('[{"ifname":"br-ports","vlans":[{"vlan":32}]},' ..
+		'{"ifname":"lan1","vlans":[{"vlan":32,"flags":["PVID","Egress Untagged"]}]}]'))
+	local links = { ['br-ports'] = { linkinfo = { info_data = { vlan_filtering = 1 } } },
+		lan1 = { master = 'br-ports' }, eth1 = { master = 'br-ports' } }
+	assert(not parse.verify({ bridge = 'br-ports', ports = { 'lan1' }, vlans = { [32] = { 'lan1:u*' } } },
+		rows, links), 'unexpected WAN bridge slave must be rejected')
+end
+function T.malformed_vlan_rows_return_errors_and_do_not_resurrect_old_membership()
+	for _, text in ipairs({ '[1]', '[{"ifname":"lan1","vlans":[{"vlan":32,"vlanEnd":"bad"}]}]' }) do
+		local ran, value = pcall(parse.vlans, text)
+		assert(ran and value == nil, 'malformed observations must return an error without throwing')
+	end
+	run.run_auto(function()
+		local bad = false
+		local p = assert(provider.new({ bridge = 'br-ports', ports = { 'lan1' } }, {
+			provider_id = 'p', run_command = function(argv)
+				if argv[1] == 'bridge' then
+					return bad and '[1]' or '[{"ifname":"lan1","vlans":[{"vlan":32,"flags":["PVID","Egress Untagged"]}]}]'
+				elseif argv[1] == 'ip' then
+					return '[{"ifname":"br-ports","linkinfo":{"info_data":{"vlan_filtering":1}}},' ..
+						'{"ifname":"lan1","master":"br-ports"}]'
+				else return '{"present":true,"carrier":true}' end
+			end }))
+		fibers.perform(p:observe_groups_op({ groups = { 'vlan' } }))
+		bad = true
+		fibers.perform(p:observe_groups_op({ groups = { 'vlan' } }))
+		local recovered = fibers.perform(p:observe_groups_op({ groups = { 'panel' } }))
+		assert(recovered.status.state == 'degraded')
+		assert(not recovered.surfaces.lan1.attachment.pvid)
+	end)
+end
+function T.single_tagged_vlan_is_a_trunk()
+	local rows = assert(parse.vlans('[{"ifname":"lan3","vlans":[{"vlan":8}]}]'))
+	assert(rows.lan3.mode == 'trunk', 'single tagged VLAN still has trunk behavior')
+end
 return T
