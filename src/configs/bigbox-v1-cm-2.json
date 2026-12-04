@@ -1336,6 +1336,7 @@
           "enabled": true,
           "signal_freq": 10,
           "pdp_type": "IP",
+          "init_search_band": "4g",
           "cellular_modes": {
             "preferred": "4g",
             "allowed": ["3g", "4g"]
@@ -1348,6 +1349,7 @@
             "device": "/sys/devices/platform/axi/1000120000.pcie/1f00200000.usb/xhci-hcd.0/usb3/3-1",
             "autoconnect": true,
             "metrics_interval": 60,
+            "init_search_band": "4g",
             "cellular_modes": {
               "preferred": "5g",
               "allowed": ["3g", "4g", "5g"]
@@ -1357,6 +1359,7 @@
             "name": "secondary",
             "id_field": "device",
             "device": "/sys/devices/platform/axi/1000480000.usb/usb1/1-1",
+            "init_search_band": "4g",
             "autoconnect": true,
             "metrics_interval": 60
           }
