@@ -151,6 +151,8 @@ end
 
 local FIELD_TO_GROUP, VALID_GROUPS = normalise_groups(GROUP_FIELDS)
 
+local EMIT_GROUP_ORDER = { 'ports', 'sim', 'network', 'signal', 'traffic', 'identity' }
+
 local GROUP_FETCHERS = {
 	modes = "read_modes",
 	identity = "read_identity",
@@ -726,7 +728,8 @@ function Modem:emitter()
 
 		local values = {}
 		local observed_at = {}
-		for group_name, group in pairs(GROUP_FIELDS) do
+		for _, group_name in ipairs(EMIT_GROUP_ORDER) do
+			local group = GROUP_FIELDS[group_name]
 			if group.does_emit then
 				local timescale = STATIC_GROUPS[group_name] and math.huge or 0
 				local snapshot, group_err, timestamps = self:_get_group(group_name, timescale)
@@ -757,6 +760,17 @@ function Modem:emitter()
 						end
 					end
 				end
+			end
+			-- Ports are essential for NET to configure the cellular interface.
+			-- Publish them before optional firmware/identity work can wait on AT.
+			if group_name == 'ports' and values.net_ports then
+				local early_values, early_times = {}, {}
+				for key, value in pairs(values) do early_values[key] = value end
+				for key, value in pairs(observed_at) do early_times[key] = value end
+				local ok, err = self:_emit_state('info', {
+					schema = MODEM_INFO_SCHEMA, values = early_values, observed_at = early_times,
+				})
+				if not ok then self.log:warn({ what = 'info_snapshot_emit_failed', imei = self.imei, err = tostring(err) }) end
 			end
 		end
 

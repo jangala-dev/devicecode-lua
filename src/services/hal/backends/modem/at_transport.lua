@@ -15,6 +15,7 @@ local scope = require 'fibers.scope'
 ---@field terminal_patterns ATTerminalPattern[]?
 ---@field on_dispatch fun()? Called immediately before the command write is attempted.
 ---@field timeout_s number? Proxy exchange deadline after dequeue (default 10 seconds).
+---@field queue_timeout_s number? Maximum queue wait before dispatch (default 30 seconds).
 ---@field on_admitted fun()? Proxy hook after successful queue admission.
 
 -- Internal serial executor. It has no admission queue or command deadline;
