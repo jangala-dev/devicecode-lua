@@ -78,4 +78,18 @@ function T.rejects_reserved_or_existing_endpoint_bridge_names()
 	intent.wired.bridge = 'eth1'
 	assert(not compiler.compile(intent, layout), 'bridge must not replace WAN endpoint')
 end
+function T.rejects_malformed_handoff_and_unsupported_raw_vlan_overrides()
+	for _, bad in ipairs({ 42, 'port' }) do
+		local intent, layout = fixture(); layout.ports['lan-1'] = bad
+		local ok, result = pcall(compiler.compile, intent, layout)
+		assert(ok and not result, 'malformed handoff must be rejected without throwing')
+	end
+	for _, field in ipairs({ 'tagged', 'untagged' }) do
+		local intent, layout = fixture(); layout.ports['lan-1'].attachment[field] = { 8 }
+		assert(not compiler.compile(intent, layout), 'raw VLAN overrides must not be silently ignored')
+	end
+	for _, name in ipairs({ 'lo', 'eth2', 'lan3' }) do
+		assert(not compiler.normalise({ bridge = name }), 'bridge must use a dedicated bridge name')
+	end
+end
 return T

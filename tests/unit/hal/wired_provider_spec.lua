@@ -151,6 +151,7 @@ function tests.test_rtl8380m_http_snapshot_uses_legacy_http1_close_parser_for_cg
 		assert_eq(snap.power.poe.temperature_c, 28)
 		assert_eq(snap.surfaces.GE1.counters, nil, 'stable surfaces must not carry volatile counters')
 		assert_eq(snap.counters.GE1.rx.bytes, 1234)
+		assert_true(type(snap.counters.GE1.sampled_at) == 'number', 'counter samples carry their observation time')
 		assert_eq(snap.counters.GE1.rx.errors, 2)
 		assert_eq(snap.surfaces.GE9.link.media, 'fiber')
 		assert_true(#seen >= 10, 'expected seeded CGI snapshot reads')

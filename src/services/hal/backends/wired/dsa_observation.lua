@@ -57,6 +57,22 @@ function M.counters(text, direct)
 			if raw[key] ~= nil then out.widths['size_buckets.' .. direction .. '.' .. BUCKET_NAMES[i]] = 32 end
 		end
 	end
+	-- Common RMON names retained for consumers shared with the RTL8380 provider.
+	if not direct then
+		out.rx.errors_hard = out.rx.errors
+		out.rmon = {
+			crc_align_errors = out.rx.crc_errors and (out.rx.crc_errors + (out.rx.alignment_errors or 0)) % 4294967296,
+			undersize_packets = out.rx.undersize_packets, oversize_packets = out.rx.oversize_packets,
+			fragments = out.rx.fragments, jabbers = out.rx.jabbers,
+			collisions = out.tx.collisions, drop_events = out.rx.drops,
+		}
+		for key in pairs(out.rmon) do out.widths['rmon.' .. key] = 32 end
+		if out.rx.errors then
+			out.rx.errors = out.rx.errors % 4294967296
+			out.rx.errors_hard = out.rx.errors
+			out.widths['rx.errors'], out.widths['rx.errors_hard'] = 32, 32
+		end
+	end
 	if out.rx.bytes == nil or out.tx.bytes == nil then return nil, 'hardware_byte_counters_missing' end
 	return out
 end
