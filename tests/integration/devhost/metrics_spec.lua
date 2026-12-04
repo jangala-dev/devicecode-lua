@@ -1063,4 +1063,37 @@ function T.per_endpoint_state_isolation()
 	end, { timeout = 3.0 })
 end
 
+function T.wired_counter_uses_scalar_namespace_and_delta_pipeline()
+	runfibers.run(function(scope)
+		local clock = new_test_clock()
+		scope:finally(function() clock:restore() end)
+		local bus = make_bus()
+		local conn = bus:connect()
+		conn:retain({ 'cap', 'fs', 'credentials', 'state' }, 'added')
+		start_mock_hal(conn, scope)
+		conn:retain({ 'state', 'time', 'synced' }, true)
+		local sub = conn:subscribe({ 'obs', 'v1', 'metrics', 'output', '#' }, { queue_len = 100 })
+		conn:retain({ 'cfg', 'metrics' }, bus_pipeline_config('wired_counter', 0.1, { { type = 'DeltaValue' } }))
+		local running = start_metrics(bus, scope)
+		flush_ticks()
+		local emitter = require 'services.wired.metrics'
+		local state = emitter.new()
+		local svc = { obs_metric = function(_, name, payload)
+			conn:publish({ 'obs', 'v1', 'wired', 'metric', name }, payload)
+		end }
+		local snap = { surfaces = { p = { source = { component = 'sw', observed_surface = 'lan1' },
+			availability = { state = 'available' } } },
+			counters = { p = { counters = { rx = { bytes = 100 }, sampled_at = 1 } } } }
+		emitter.emit(svc, snap, state, 1)
+		local first = assert(recv_metric(clock, sub, 0.5), 'wired baseline must reach Metrics')
+		assert(first.payload.value == 0)
+		snap.counters.p.counters.rx.bytes, snap.counters.p.counters.sampled_at = 600, 6
+		emitter.emit(svc, snap, state, 6)
+		local second = assert(recv_metric(clock, sub, 0.5), 'wired delta must reach Metrics')
+		assert(second.payload.value == 500)
+		assert(second.topic[5] == 'wired' and second.topic[6] == 'p' and second.topic[7] == 'rx' and second.topic[8] == 'bytes')
+		stop_scope(running)
+	end, { timeout = 3 })
+end
+
 return T

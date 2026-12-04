@@ -23,91 +23,30 @@
       "wired": {
         "providers": {
           "gbv2-local-wired": {
-            "provider": "static",
-            "mode": "read_only",
+            "provider": "openwrt_dsa",
+            "bridge": "br-ports",
+            "ports": [
+              "lan1",
+              "lan2",
+              "lan3",
+              "lan4",
+              "eth1"
+            ],
+            "timeout_s": 3,
             "poll": {
-              "static": {
+              "fast": {
+                "interval_s": 5,
+                "groups": [
+                  "panel",
+                  "counters"
+                ]
+              },
+              "medium": {
                 "interval_s": 30,
                 "groups": [
-                  "snapshot"
+                  "vlan",
+                  "lldp"
                 ]
-              }
-            },
-            "surfaces": {
-              "lan1": {
-                "provider_surface_id": "lan1",
-                "kind": "switch-port",
-                "capabilities": {
-                  "trunk": false,
-                  "access": true,
-                  "poe": false
-                },
-                "link": {
-                  "state": "unknown"
-                },
-                "attachment": {
-                  "mode": "access"
-                }
-              },
-              "lan2": {
-                "provider_surface_id": "lan2",
-                "kind": "switch-port",
-                "capabilities": {
-                  "trunk": false,
-                  "access": true,
-                  "poe": false
-                },
-                "link": {
-                  "state": "unknown"
-                },
-                "attachment": {
-                  "mode": "access"
-                }
-              },
-              "lan3": {
-                "provider_surface_id": "lan3",
-                "kind": "switch-port",
-                "capabilities": {
-                  "trunk": false,
-                  "access": true,
-                  "poe": false
-                },
-                "link": {
-                  "state": "unknown"
-                },
-                "attachment": {
-                  "mode": "access"
-                }
-              },
-              "lan4": {
-                "provider_surface_id": "lan4",
-                "kind": "switch-port",
-                "capabilities": {
-                  "trunk": false,
-                  "access": true,
-                  "poe": false
-                },
-                "link": {
-                  "state": "unknown"
-                },
-                "attachment": {
-                  "mode": "access"
-                }
-              },
-              "eth1": {
-                "provider_surface_id": "eth1",
-                "kind": "direct-nic",
-                "capabilities": {
-                  "trunk": false,
-                  "access": true,
-                  "poe": false
-                },
-                "link": {
-                  "state": "unknown"
-                },
-                "attachment": {
-                  "mode": "access"
-                }
               }
             }
           }
@@ -150,14 +89,14 @@
       "segments": {
         "jng": {
           "name": "Jangala Network",
-          "kind": "system",
+          "kind": "user",
           "protected": true,
           "user_editable": false,
           "purpose": "user_access",
           "addressing": {
             "ipv4": {
               "mode": "static",
-              "cidr": "172.28.1.1/24"
+              "cidr": "172.28.32.1/24"
             }
           },
           "dhcp": {
@@ -174,7 +113,7 @@
             "domain": "getbox.home"
           },
           "firewall": {
-            "zone": "lan"
+            "zone": "lan_rst"
           },
           "shaping": {
             "host_default": {
@@ -198,6 +137,9 @@
               "target": "5ms",
               "interval": "100ms"
             }
+          },
+          "vlan": {
+            "id": 32
           }
         },
         "adm": {
@@ -209,7 +151,7 @@
           "addressing": {
             "ipv4": {
               "mode": "static",
-              "cidr": "172.28.2.1/24"
+              "cidr": "172.28.8.1/24"
             }
           },
           "dhcp": {
@@ -224,6 +166,9 @@
           },
           "firewall": {
             "zone": "lan"
+          },
+          "vlan": {
+            "id": 8
           }
         },
         "wan": {
@@ -245,6 +190,32 @@
             "zone": "wan"
           },
           "dns": {}
+        },
+        "int": {
+          "name": "Internal Network",
+          "kind": "system",
+          "protected": true,
+          "user_editable": false,
+          "purpose": "internal_services",
+          "vlan": {
+            "reserved": "internal"
+          },
+          "addressing": {
+            "ipv4": {
+              "mode": "static",
+              "cidr": "172.28.100.1/24"
+            }
+          },
+          "dhcp": {
+            "enabled": true,
+            "start": 10,
+            "limit": 240,
+            "lease_time": "12h"
+          },
+          "dns": {},
+          "firewall": {
+            "zone": "lan"
+          }
         }
       },
       "interfaces": {
@@ -252,17 +223,13 @@
           "kind": "bridge",
           "role": "lan",
           "segment": "jng",
-          "members": [
-            "lan1",
-            "lan2",
-            "lan3",
-            "lan4"
-          ]
+          "members": []
         },
         "adm": {
           "kind": "bridge",
           "role": "lan",
-          "segment": "adm"
+          "segment": "adm",
+          "members": []
         },
         "wan": {
           "kind": "direct",
@@ -271,6 +238,12 @@
           "endpoint": {
             "ifname": "eth1"
           }
+        },
+        "int": {
+          "kind": "bridge",
+          "role": "lan",
+          "segment": "int",
+          "members": []
         }
       },
       "addressing": {},
@@ -297,10 +270,10 @@
         "records": {
           "config.getbox.home": {
             "name": "config.getbox.home",
-            "address": "172.28.1.1"
+            "address": "172.28.8.1"
           }
         },
-        "loopback_segment": "jng"
+        "loopback_segment": "int"
       },
       "dhcp": {
         "enabled": true,
@@ -331,11 +304,21 @@
             "forward": "REJECT",
             "masq": 1,
             "mtu_fix": 1
+          },
+          "lan_rst": {
+            "input": "REJECT",
+            "output": "ACCEPT",
+            "forward": "REJECT"
           }
         },
         "policies": {
           "lan_to_wan_1": {
             "from": "lan",
+            "to": "wan",
+            "action": "allow"
+          },
+          "lan_rst_to_wan_1": {
+            "from": "lan_rst",
             "to": "wan",
             "action": "allow"
           }
@@ -374,6 +357,21 @@
             "dest": "lan",
             "proto": "udp",
             "dest_port": "500",
+            "target": "ACCEPT"
+          },
+          "Allow_DHCP_request_RST": {
+            "name": "Allow DHCP request (RST)",
+            "src": "lan_rst",
+            "proto": "udp",
+            "src_port": "67-68",
+            "dest_port": "67-68",
+            "target": "ACCEPT"
+          },
+          "Allow_DNS_queries_RST": {
+            "name": "Allow DNS queries (RST)",
+            "src": "lan_rst",
+            "proto": "tcp udp",
+            "dest_port": "53",
             "target": "ACCEPT"
           }
         }
@@ -468,7 +466,25 @@
           "interval_s": 5
         }
       },
-      "metadata": {}
+      "metadata": {},
+      "wired": {
+        "bridge": "br-ports"
+      },
+      "vlan_policy": {
+        "reserved": {
+          "internal": 100
+        },
+        "ranges": {
+          "user": {
+            "from": 1,
+            "to": 99
+          },
+          "system": {
+            "from": 100,
+            "to": 399
+          }
+        }
+      }
     }
   },
   "wired": {
@@ -477,10 +493,10 @@
       "schema": "devicecode.config/wired/1",
       "version": 1,
       "product": "getbox-v2",
-      "description": "Four front LAN ports bridged into the jng segment and one wired WAN port; no VLAN trunk.",
+      "description": "DSA LAN: Jangala access, Admin access, two AP trunks; separate WAN.",
       "surfaces": {
         "lan-1": {
-          "name": "LAN 1",
+          "name": "Jangala",
           "kind": "ethernet-port",
           "role": "external-port",
           "attachment": {
@@ -489,30 +505,38 @@
           }
         },
         "lan-2": {
-          "name": "LAN 2",
+          "name": "Admin",
           "kind": "ethernet-port",
           "role": "external-port",
           "attachment": {
             "mode": "access",
-            "segment": "jng"
+            "segment": "adm"
           }
         },
         "lan-3": {
-          "name": "LAN 3",
+          "name": "AP 1",
           "kind": "ethernet-port",
           "role": "external-port",
           "attachment": {
-            "mode": "access",
-            "segment": "jng"
+            "mode": "trunk",
+            "native_segment": "int",
+            "segments": [
+              "adm",
+              "jng"
+            ]
           }
         },
         "lan-4": {
-          "name": "LAN 4",
+          "name": "AP 2",
           "kind": "ethernet-port",
           "role": "external-port",
           "attachment": {
-            "mode": "access",
-            "segment": "jng"
+            "mode": "trunk",
+            "native_segment": "int",
+            "segments": [
+              "adm",
+              "jng"
+            ]
           }
         },
         "wan": {
@@ -526,7 +550,7 @@
         }
       },
       "metadata": {
-        "note": "The internal wwan switch port is deliberately left out until its link is identified."
+        "note": "eth0 is the DSA conduit and wwan is unidentified; neither is a configurable port."
       }
     }
   },
@@ -949,6 +973,17 @@
           "template": "any_change"
         },
         "hw_id": {
+          "template": "any_change"
+        },
+        "wired_counter": {
+          "protocol": "http",
+          "process": [
+            {
+              "type": "DeltaValue"
+            }
+          ]
+        },
+        "wired_state": {
           "template": "any_change"
         }
       }
