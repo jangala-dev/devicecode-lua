@@ -25,6 +25,8 @@ Tx1024ToMax: 8
 ]]))
 	assert(rec.rx.bytes == 1000 and rec.tx.bytes == 2000)
 	assert(rec.rx.packets == 15 and rec.rx.errors == 10)
+	assert(rec.rmon.crc_align_errors == 3 and rec.rx.errors_hard == 10)
+	assert(rec.rmon.oversize_packets == 90 and rec.rmon.fragments == 3)
 	assert(rec.rx.oversize_packets == 90, 'oversize is not a hard-error total')
 	assert(rec.size_buckets.tx.frames_64 == 5 and rec.size_buckets.rx.frames_64 == 6)
 	assert(rec.size_buckets.tx.frames_over_1024 == 8)

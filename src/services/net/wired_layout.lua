@@ -12,8 +12,8 @@ function M.normalise(value)
 	for k in pairs(value) do
 		if k ~= 'bridge' then return nil, 'unknown net.wired field: ' .. tostring(k) end
 	end
-	if not linux_name(value.bridge) or #value.bridge > 9 or value.bridge == 'eth0' or value.bridge == 'wwan' then
-		return nil, 'net.wired.bridge must be a Linux name of at most 9 characters (room for VLAN suffix)'
+	if not linux_name(value.bridge) or #value.bridge > 9 or not value.bridge:match('^br%-') then
+		return nil, 'net.wired.bridge must start br- and be at most 9 characters (room for VLAN suffix)'
 	end
 	return { bridge = value.bridge }
 end
@@ -23,6 +23,7 @@ function M.compile(intent, layout)
 	if type(layout) ~= 'table' or layout.schema ~= 'devicecode.wired.layout/1' then
 		return nil, 'wired_layout_missing'
 	end
+	if type(layout.ports) ~= 'table' then return nil, 'invalid_wired_ports' end
 	local cfg, cfg_err = M.normalise(intent.wired)
 	if not cfg then return nil, cfg_err end
 	local out = tablex.deep_copy(intent)
@@ -36,7 +37,27 @@ function M.compile(intent, layout)
 	if endpoints[switch.bridge] then return nil, 'switch_bridge_conflicts_with_endpoint' end
 	for _, id in ipairs(tablex.sorted_keys(layout.ports or {})) do
 		local port = layout.ports[id]
+		if type(port) ~= 'table' or type(port.attachment) ~= 'table' then return nil, 'invalid_wired_port' end
 		local dev, a = port.device, port.attachment or {}
+		if a.tagged ~= nil or a.untagged ~= nil then return nil, 'unsupported_raw_wired_vlans' end
+		for _, field in ipairs({ 'segments', 'required_segments', 'user_segments' }) do
+			local list = a[field]
+			if list ~= nil and not (field == 'user_segments' and list == 'all-realised-user-segments') then
+				if type(list) ~= 'table' then return nil, 'invalid_wired_segment_list' end
+				for k, seg in pairs(list) do
+					if type(k) ~= 'number' or k % 1 ~= 0 or k < 1 or k > #list or type(seg) ~= 'string' then
+						return nil, 'invalid_wired_segment_list'
+					end
+				end
+			end
+		end
+		if a.mode == 'access' and (a.native_segment ~= nil or #(a.segments or {}) > 0
+			or #(a.required_segments or {}) > 0 or a.user_segments ~= nil) then
+			return nil, 'access_attachment_has_trunk_memberships'
+		end
+		for _, field in ipairs({ 'segment', 'native_segment' }) do
+			if a[field] ~= nil and type(a[field]) ~= 'string' then return nil, 'invalid_wired_segment' end
+		end
 		if not linux_name(dev) or dev == 'eth0' or dev == 'wwan' or dev == switch.bridge then
 			return nil, 'invalid_or_reserved_wired_device:' .. tostring(dev)
 		end
@@ -45,7 +66,8 @@ function M.compile(intent, layout)
 		local access = a.segment and out.segments[a.segment]
 		if access and access.kind == 'wan' then
 			local iface = out.interfaces[a.segment]
-			if port.enabled == false or not iface or not iface.endpoint or iface.endpoint.ifname ~= dev then
+			if a.mode ~= 'access' or port.enabled == false or not iface or not iface.endpoint
+				or iface.endpoint.ifname ~= dev then
 				return nil, 'wired_wan_binding_mismatch:' .. id
 			end
 		else
