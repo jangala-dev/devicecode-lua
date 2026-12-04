@@ -1,4 +1,4 @@
--- Compatibility entry point. Production binds a modem-manager-owned proxy;
+-- Compatibility entry point. Production binds a HAL-manager-owned queue;
 -- standalone programs must explicitly start and bind their own scoped proxy.
 local op = require 'fibers.op'
 local M = {}
@@ -15,9 +15,9 @@ function M.clear_bound_proxy(value)
 	if value == nil or proxy == value then proxy = nil end
 end
 
-function M.send_op(port, command, opts)
+function M.send_op(address, command, opts)
 	if not proxy then return op.always(nil, 'AT proxy is not bound') end
-	return proxy:send_op(port, command, opts)
+	return proxy:send_op(address, command, opts)
 end
 
 return M
