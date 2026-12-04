@@ -126,4 +126,25 @@ function T.single_tagged_vlan_is_a_trunk()
 	local rows = assert(parse.vlans('[{"ifname":"lan3","vlans":[{"vlan":8}]}]'))
 	assert(rows.lan3.mode == 'trunk', 'single tagged VLAN still has trunk behavior')
 end
+function T.direct_mac_maps_its_hardware_drops_errors_pause_and_collisions()
+	local rec = assert(parse.counters([[
+rx_bytes: 100
+rx_packets: 10
+rx_overflow: 3
+rx_fcs_errors: 2
+rx_checksum_errors: 3
+rx_short_errors: 7
+rx_long_errors: 11
+rx_flow_control_packets: 6
+tx_bytes: 200
+tx_packets: 20
+tx_skip: 4
+tx_collisions: 5
+]], true))
+	assert(rec.rx.bytes == 100 and rec.rx.packets == 10 and rec.rx.drops == 3)
+	assert(rec.rx.errors_hard == 5 and rec.rx.oversize_packets == 11)
+	assert(rec.rx.pause_frames == 6 and rec.tx.drops == 4 and rec.tx.collisions == 5)
+	assert(rec.widths['rx.packets'] == 64 and rec.widths['tx.collisions'] == 64)
+	assert(not rec.rx.multicast_packets, 'unsupported MAC fields must remain absent')
+end
 return T
