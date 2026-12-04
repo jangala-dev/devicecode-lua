@@ -1,6 +1,7 @@
 -- Scalar observation messages consumed by the existing Metrics/SenML pipeline.
 -- Counter totals start at zero for this producer lifetime, not at chip uptime.
 local json = require 'cjson.safe'
+local runtime = require 'fibers.runtime'
 local M = {}
 
 function M.new() return { counters = {}, gauges = {} } end
@@ -23,13 +24,20 @@ end
 function M.emit(svc, snapshot, state, now)
 	if not svc or type(svc.obs_metric) ~= 'function' then return end
 	local live_gauges = {}
+	local emitted = 0
+	local function emit(name, payload)
+		svc:obs_metric(name, payload)
+		emitted = emitted + 1
+		-- Let Metrics drain its bounded ingress before another per-port burst.
+		if emitted % 16 == 0 and runtime.current_fiber() then runtime.yield() end
+	end
 	local function gauge(id, path, value)
 		if value == nil or (type(value) ~= 'number' and type(value) ~= 'boolean' and type(value) ~= 'string') then return end
 		local key = id .. '.' .. path
 		live_gauges[key] = true
 		local old = state.gauges[key]
 		if not old or old.value ~= value or now - old.at >= 60 then
-			svc:obs_metric('wired_state', { value = value, namespace = { 'wired', id, path } })
+			emit('wired_state', { value = value, namespace = { 'wired', id, path } })
 			state.gauges[key] = { value = value, at = now }
 		end
 	end
@@ -48,13 +56,14 @@ function M.emit(svc, snapshot, state, now)
 		local status = observation and observation.status or {}
 		local available = surface.availability and surface.availability.state == 'available'
 		gauge(id, 'available', available == true)
+		local errors = status.errors or {}
 		if available then
-			gauge_tree(id, surface.poe, 'poe')
+			if not errors.poe then gauge_tree(id, surface.poe, 'poe') end
 			local link = surface.link or {}
 			for _, field in ipairs({ 'state', 'speed_mbps', 'duplex', 'auto_negotiation', 'media' }) do
 				gauge(id, 'link.' .. field, link[field])
 			end
-			local a = surface.observed and surface.observed.attachment or {}
+			local a = not errors.vlan and surface.observed and surface.observed.attachment or {}
 			gauge(id, 'vlan.mode', a.mode); gauge(id, 'vlan.pvid', a.pvid)
 			gauge(id, 'vlan.ingress_filter', a.ingress_filter)
 			gauge(id, 'vlan.accept_frame_type', a.accept_frame_type)
@@ -84,7 +93,7 @@ function M.emit(svc, snapshot, state, now)
 								local next_value, rate = M.step(previous, value, (rec.widths or {})[name], sample_at)
 								next_value.source, next_value.id = source_key, id
 								state.counters[key] = next_value
-								svc:obs_metric('wired_counter', {
+								emit('wired_counter', {
 									value = next_value.total, namespace = { 'wired', id, name },
 								})
 								if rate and (name == 'rx.bytes' or name == 'tx.bytes') then
@@ -104,13 +113,14 @@ function M.emit(svc, snapshot, state, now)
 		end
 	end
 	for provider, observation in pairs(snapshot.observations or {}) do
+		local errors = observation.status and observation.status.errors or {}
 		if observation.status and observation.status.available ~= false then
 			for _, field in ipairs({ 'identity', 'runtime', 'power' }) do
-				gauge_tree(provider, observation[field], field)
+				if not errors[field == 'power' and 'poe' or field] then gauge_tree(provider, observation[field], field) end
 			end
 		end
 		local topology = observation.topology or {}
-		if topology.lldp_neighbor and observation.status and observation.status.available ~= false then
+		if topology.lldp_neighbor and not errors.lldp and observation.status and observation.status.available ~= false then
 			local text = json.encode(topology.lldp_neighbor)
 			if text and #text < 16384 then gauge(provider, 'lldp_neighbors', text) end
 		end

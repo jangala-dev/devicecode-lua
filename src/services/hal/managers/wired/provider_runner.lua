@@ -189,6 +189,38 @@ local function failure_status(provider_id, groups, result)
 	}
 end
 
+local ALL_GROUPS = { 'panel', 'counters', 'vlan', 'lldp', 'identity', 'runtime', 'poe' }
+local function record_result(self, result, groups)
+	local succeeded = result and result.ok == true
+	self.group_errors = self.group_errors or {}
+	local status
+	if succeeded then status = copy(result.status or { available = true, state = 'available' })
+	else status = failure_status(self.provider_id, groups, result) end
+	if succeeded and type(status.errors) == 'table' then
+		-- Providers with their own group cache (DSA) supply authoritative health.
+		self.group_errors = copy(status.errors)
+	else
+		local expanded = groups or {}
+		if #expanded == 0 then expanded = ALL_GROUPS end
+		for _, group in ipairs(expanded) do
+			local affected = group == 'snapshot' and ALL_GROUPS or { group }
+			for _, name in ipairs(affected) do
+				self.group_errors[name] = not succeeded and (status.err or 'observation_failed') or nil
+			end
+		end
+		if self.group_errors.panel then status.available = false end
+	end
+	status.errors = copy(self.group_errors)
+	if next(self.group_errors) then status.state = status.available == false and 'unavailable' or 'degraded' end
+	if succeeded then
+		result.status = status
+		return publish_observation(self, result)
+	end
+	self.observation = self.observation or {}
+	self.observation.status = copy(status)
+	return emit_status(self, status)
+end
+
 local function groups_for_plans(plans)
 	local groups, seen = {}, {}
 	for _, plan in ipairs(plans or {}) do
@@ -277,8 +309,7 @@ function Runner:poll_due()
 	local groups = groups_for_plans(plans)
 	local result = perform_backend_method(self.backend, 'observe_groups', { groups = groups })
 	mark_plans_attempted(self, plans)
-	if result and result.ok == true then return publish_observation(self, result) end
-	return emit_status(self, failure_status(self.provider_id, groups, result))
+	return record_result(self, result, groups)
 end
 
 function Runner:handle_request(msg)
@@ -288,10 +319,10 @@ function Runner:handle_request(msg)
 	local result
 	if verb == 'snapshot' or verb == 'watch' then
 		result = perform_backend_method(self.backend, 'snapshot', opts)
-		if result and result.ok == true then publish_observation(self, result) end
+		record_result(self, result, { 'snapshot' })
 	elseif verb == 'observe_groups' then
 		result = perform_backend_method(self.backend, 'observe_groups', opts)
-		if result and result.ok == true then publish_observation(self, result) end
+		record_result(self, result, opts.groups)
 	elseif verb == 'apply_attachments' or verb == 'set_poe' or verb == 'bounce' then
 		result = perform_backend_method(self.backend, verb, opts)
 	else
