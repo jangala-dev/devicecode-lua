@@ -43,7 +43,8 @@ function M.counters(text, direct)
 			dst.errors = direction == 'rx' and raw.rx_fcs_errors or nil
 		end
 		if dst.unicast_packets and dst.multicast_packets and dst.broadcast_packets then
-			dst.packets = dst.unicast_packets + dst.multicast_packets + dst.broadcast_packets
+			dst.packets = (dst.unicast_packets + dst.multicast_packets + dst.broadcast_packets) % 4294967296
+			out.widths[direction .. '.packets'] = 32
 		end
 		if dst.crc_errors ~= nil then
 			dst.errors = dst.crc_errors + (dst.alignment_errors or 0) + (dst.fragments or 0) + (dst.jabbers or 0)
@@ -53,6 +54,7 @@ function M.counters(text, direct)
 			local key = prefix .. 'PktSz' .. suffix
 			if direction == 'tx' and i == 6 then key = 'Tx1024ToMax' end
 			out.size_buckets[direction][BUCKET_NAMES[i]] = raw[key]
+			if raw[key] ~= nil then out.widths['size_buckets.' .. direction .. '.' .. BUCKET_NAMES[i]] = 32 end
 		end
 	end
 	if out.rx.bytes == nil or out.tx.bytes == nil then return nil, 'hardware_byte_counters_missing' end
@@ -61,14 +63,22 @@ end
 
 function M.vlans(text)
 	local rows, err = cjson.decode(text)
-	if type(rows) ~= 'table' then return nil, 'invalid_bridge_vlan_json:' .. tostring(err) end
+	if type(rows) ~= 'table' or (#rows == 0 and next(rows) ~= nil) then
+		return nil, 'invalid_bridge_vlan_json:' .. tostring(err)
+	end
 	local out = {}
 	for _, row in ipairs(rows) do
-		if type(row.ifname) ~= 'string' or type(row.vlans) ~= 'table' then return nil, 'invalid_bridge_vlan_row' end
+		if type(row) ~= 'table' or type(row.ifname) ~= 'string' or type(row.vlans) ~= 'table' then
+			return nil, 'invalid_bridge_vlan_row'
+		end
 		local rec = { vlans = {}, tagged_vlans = {}, untagged_vlans = {} }
 		for _, vlan in ipairs(row.vlans) do
+			if type(vlan) ~= 'table' or (vlan.flags ~= nil and type(vlan.flags) ~= 'table') then
+				return nil, 'invalid_bridge_vlan_record'
+			end
 			local first, last = tonumber(vlan.vlan), tonumber(vlan.vlanEnd or vlan.vlan)
-			if not first or first < 1 or last > 4094 or last < first then return nil, 'invalid_bridge_vlan_id' end
+			if not first or not last or first % 1 ~= 0 or last % 1 ~= 0
+				or first < 1 or last > 4094 or last < first then return nil, 'invalid_bridge_vlan_id' end
 			local pvid, untagged = false, false
 			for _, flag in ipairs(vlan.flags or {}) do
 				if flag == 'PVID' then pvid = true end
@@ -83,7 +93,7 @@ function M.vlans(text)
 			end
 		end
 		for _, field in ipairs({ 'vlans', 'tagged_vlans', 'untagged_vlans' }) do table.sort(rec[field]) end
-		rec.mode = #rec.vlans > 1 and 'trunk' or (#rec.vlans == 1 and 'access' or 'none')
+		rec.mode = (#rec.tagged_vlans > 0 or #rec.vlans > 1) and 'trunk' or (#rec.vlans == 1 and 'access' or 'none')
 		rec.accept_frame_type = rec.pvid and 'all' or 'tag_only'
 		out[row.ifname] = rec
 	end
@@ -95,7 +105,7 @@ function M.links(text)
 	if type(rows) ~= 'table' then return nil, 'invalid_link_json' end
 	local out = {}
 	for _, row in ipairs(rows) do
-		if type(row.ifname) ~= 'string' then return nil, 'invalid_link_row' end
+		if type(row) ~= 'table' or type(row.ifname) ~= 'string' then return nil, 'invalid_link_row' end
 		out[row.ifname] = row
 	end
 	return out
@@ -110,6 +120,13 @@ function M.verify(switch, vlan_rows, links)
 			local rec = expected[dev]
 			rec[flags:find('u', 1, true) and 'untagged' or 'tagged'][tonumber(vid)] = true
 			if flags:find('*', 1, true) then rec.pvid = tonumber(vid) end
+		end
+	end
+	local allowed = {}
+	for _, dev in ipairs(switch.ports) do allowed[dev] = true end
+	for dev, link in pairs(links) do
+		if link.master == switch.bridge and not allowed[dev] then
+			return nil, 'unexpected_bridge_port:' .. dev
 		end
 	end
 	local bridge = links[switch.bridge]
