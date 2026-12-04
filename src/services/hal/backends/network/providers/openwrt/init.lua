@@ -683,6 +683,15 @@ local function segment_shaping_device(provider_config, seg_id, seg, name_ctx)
 	return segment_data_device(provider_config, seg_id, seg, name_ctx)
 end
 
+-- A segment with no VLAN data device (no trunk) is shaped on the device the
+-- network renderer realised it on through an explicit interface, when there
+-- is exactly one.
+local function explicit_segment_shaping_device(segment_devices, seg_id)
+	local devs = is_plain_table(segment_devices) and segment_devices[seg_id] or nil
+	if not is_plain_table(devs) or #devs ~= 1 then return nil end
+	return devs[1].device
+end
+
 local DEFAULT_FQ_CODEL = { flows = 1024, limit = 10240, memory_limit = '16Mb', target = '5ms', interval = '100ms' }
 
 local function require_rate(v, field)
@@ -791,7 +800,7 @@ local function has_segment_shaping_intent(seg_shape)
 	return seg_shape.download ~= nil or seg_shape.upload ~= nil or seg_shape.host_default ~= nil or seg_shape.host_overrides ~= nil
 end
 
-local function build_shaping_request(intent, provider_config, name_ctx)
+local function build_shaping_request(intent, provider_config, name_ctx, segment_devices)
 	local marks = provider_shaping_marks(provider_config)
 	local links = {}
 	compile_backhaul_shaping_links(intent, links, name_ctx, marks)
@@ -802,6 +811,7 @@ local function build_shaping_request(intent, provider_config, name_ctx)
 			local spec = compile_segment_shaping(seg_shape)
 			if is_plain_table(spec) and spec.enabled ~= false then
 				local iface = segment_shaping_device(provider_config, seg_id, seg, name_ctx)
+					or explicit_segment_shaping_device(segment_devices, seg_id)
 				local subnet = segment_ipv4_cidr(seg)
 				if iface and subnet then
 					local one = copy_plain(spec)
@@ -975,7 +985,11 @@ local function build_network_changes(intent, provider_config, name_ctx)
 			add_section(changes, known, 'network', devsec, 'device')
 			set_option(changes, 'network', devsec, 'name', devname)
 			set_option(changes, 'network', devsec, 'type', 'bridge')
-			set_option(changes, 'network', devsec, 'ports', iface.members or {})
+			-- A bridge with no wired members (e.g. Wi-Fi only) gets no ports
+			-- option: never hand UCI an empty list.
+			if type(iface.members) == 'table' and #iface.members > 0 then
+				set_option(changes, 'network', devsec, 'ports', iface.members)
+			end
 			set_option(changes, 'network', devsec, 'bridge_empty', '1')
 		else
 			local ep = is_plain_table(iface.endpoint) and iface.endpoint or {}
@@ -1297,6 +1311,7 @@ local function build_uci_plan(intent, provider_config)
 	if not discovery then return nil, derr end
 	return {
 		name_ctx = name_ctx,
+		segment_devices = segment_devices,
 		discovery_plan = discovery.plan,
 		mwan_plan = m_plan,
 		changes = {
@@ -1491,7 +1506,7 @@ function Provider:plan_op(req)
 	local built, build_err = build_uci_plan(intent, self.config)
 	if not built then return op.always({ ok = false, backend = 'openwrt', err = build_err }) end
 	local names = built.name_ctx:snapshot()
-	local shaping = build_shaping_request(intent, self.config, built.name_ctx)
+	local shaping = build_shaping_request(intent, self.config, built.name_ctx, built.segment_devices)
 	local domains = {
 		discovery = built.discovery_plan,
 		vlan = { status = 'implemented' },
@@ -1639,7 +1654,7 @@ function Provider:apply_op(req)
 		self._last_openwrt_names = built.name_ctx:snapshot()
 
 		local shaping_result = nil
-		local shaping_request = build_shaping_request(intent, self.config, built.name_ctx)
+		local shaping_request = build_shaping_request(intent, self.config, built.name_ctx, built.segment_devices)
 		if shaping_request and shaping_request.enabled == true then
 			phase = fibers.now()
 			log_provider(self, 'debug', {
