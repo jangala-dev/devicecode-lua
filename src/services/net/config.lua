@@ -18,6 +18,7 @@ local dns_dom = require 'services.net.domain.dns'
 local dhcp_dom = require 'services.net.domain.dhcp'
 local diagnostics_dom = require 'services.net.domain.diagnostics'
 local config_validate = require 'services.net.config_validate'
+local wired_layout = require 'services.net.wired_layout'
 
 local M = {}
 
@@ -26,7 +27,7 @@ local INTENT_SCHEMA = schema.INTENT_SCHEMA
 
 local TOP_LEVEL = {
 	'schema', 'version', 'product', 'description',
-	'segments', 'interfaces',
+	'segments', 'interfaces', 'wired',
 	'addressing', 'dns', 'dhcp',
 	'vlan_policy',
 	'firewall', 'routing', 'wan', 'vpn', 'diagnostics',
@@ -193,7 +194,10 @@ function M.normalise(value, opts)
 	local extensions, eerr = schema.copy_optional_table(t.extensions, { 'net', 'extensions' })
 	if eerr then return nil, eerr end
 
+	local wired, wierr = wired_layout.normalise(t.wired)
+	if wierr then return nil, wierr end
 	local intent = ensure_shape({
+		wired = wired,
 		schema = INTENT_SCHEMA,
 		config_schema = SCHEMA,
 		version = version,

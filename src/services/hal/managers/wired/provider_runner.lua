@@ -67,10 +67,14 @@ local function merge_observation(cache, snapshot)
 		topology = {},
 	}
 	snapshot = snapshot or {}
-	if type(snapshot.status) == 'table' then merge_table(cache.status, snapshot.status) end
+	if type(snapshot.status) == 'table' then cache.status = copy(snapshot.status) end
 	for _, key in ipairs({ 'identity', 'runtime', 'power', 'topology', 'counters' }) do
-		if type(snapshot[key]) == 'table' then merge_table(cache[key], snapshot[key]) end
+		if type(snapshot[key]) == 'table' then
+			if snapshot.replace_fields and snapshot.replace_fields[key] then cache[key] = copy(snapshot[key])
+			else merge_table(cache[key], snapshot[key]) end
+		end
 	end
+	if snapshot.replace_fields and snapshot.replace_fields.surfaces then cache.surfaces = {} end
 	if type(snapshot.surfaces) == 'table' then
 		for surface_id, surface in pairs(snapshot.surfaces) do
 			local id = tostring(surface_id or '')

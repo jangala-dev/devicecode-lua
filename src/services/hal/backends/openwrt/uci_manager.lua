@@ -32,6 +32,8 @@ local mailbox = require 'fibers.mailbox'
 local queue = require 'devicecode.support.queue'
 local file = require 'fibers.io.file'
 
+local safe = require 'coxpcall'
+
 local M = {}
 local Manager = {}
 Manager.__index = Manager
@@ -1379,6 +1381,13 @@ function Manager:_apply_transaction(item)
 		end)())
 	end
 
+	if not failed and tx.verify then
+		local ran, verified, verr = safe.pcall(tx.verify)
+		if not ran or verified ~= true then
+			failed = { step = 'verify', err = ran and verr or verified }
+		else result.verified = true end
+	end
+
 	if failed then
 		result.ok = false
 		result.failed_step = failed.step
@@ -1505,6 +1514,9 @@ function Manager:transaction_op(spec, opts)
 			and (type(opts.cancel_op) ~= 'table' or getmetatable(opts.cancel_op) ~= fibers_op.Op) then
 			return { ok = false, status = 'invalid', err = 'cancel_op must be an Op' }, false
 		end
+		if spec.verify ~= nil and type(spec.verify) ~= 'function' then
+			return { ok = false, status = 'invalid', err = 'verify must be a function' }, false
+		end
 		local records = {}
 		for i, record in ipairs(spec.records or {}) do
 			local normalised, err = normalise_record(record)
@@ -1521,6 +1533,7 @@ function Manager:transaction_op(spec, opts)
 				packages = spec.packages or record_packages(records),
 				rollback = spec.rollback ~= false,
 				reactivate_on_rollback = spec.reactivate_on_rollback == true,
+				verify = spec.verify,
 				trace = opts.trace,
 				cancel_op = opts.cancel_op,
 			},
