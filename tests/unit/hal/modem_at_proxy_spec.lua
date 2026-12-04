@@ -1,5 +1,6 @@
 local fibers = require 'fibers'
 local pulse = require 'fibers.pulse'
+local sleep = require 'fibers.sleep'
 local mailbox = require 'fibers.mailbox'
 local queue = require 'devicecode.support.queue'
 local run = require 'tests.support.run_fibers'
@@ -7,6 +8,9 @@ local pty = require 'tests.support.pty'
 local proxy_mod = require 'services.hal.backends.modem.at_proxy'
 local at = require 'services.hal.backends.modem.at'
 local quectel = require 'services.hal.backends.modem.models.quectel'
+local recovery_mod = require 'services.hal.backends.modem.at_recovery'
+local file = require 'fibers.io.file'
+local op = require 'fibers.op'
 local T = {}
 
 local function with_proxy(body, opts)
@@ -294,6 +298,161 @@ function T.rebinding_requires_the_old_proxy_to_finish_closing_its_readers()
 		assert(at.bind_proxy(replacement))
 		owner:finally(function() at.clear_bound_proxy(replacement) end)
 		assert(fibers.perform(replacement:shutdown_op()))
+	end)
+end
+
+
+local recovery_options = {
+	drain_timeout_s = 0.01,
+	recovery = { timeout_s = 0.4, probe_timeout_s = 0.05, quiet_s = 0.02 },
+}
+
+function T.missing_ok_recovers_with_probes_confirmation_and_quiet_before_queued_work()
+	with_proxy(function(owner)
+		local serial = port(owner)
+		assert(owner:spawn(function()
+			expect(serial, 'AT+QGMR')
+			assert(serial:write('\r\nRM520N_01.203.01.203\r\n')) -- No final OK.
+			expect(serial, 'AT') -- First probe also receives no OK.
+			expect(serial, 'AT')
+			assert(serial:write('\r\nOK\r\n'))
+			sleep.sleep(0.01)
+			assert(serial:write('\r\nlate original payload\r\n'))
+			serial:expect_no_data(0.012, 'confirmation before response stream quiet')
+			expect(serial, 'AT') -- Confirm after draining the first response.
+			assert(serial:write('\r\nOK\r\n'))
+			sleep.sleep(0.01)
+			assert(serial:write('\r\nOK\r\n')) -- Delayed terminal must be drained too.
+			serial:expect_no_data(0.012, 'queued command before final debounce')
+			expect(serial, 'AT+NEXT'); respond(serial, 'next response')
+		end))
+		local first = send(owner, serial.slave_name, 'AT+QGMR', { timeout_s = 0.02 })
+		local second = send(owner, serial.slave_name, 'AT+NEXT')
+		local timed_out = fibers.perform(first:recv_op())
+		assert(timed_out.err == 'at_command_timeout')
+		result(second, 'next response')
+	end, recovery_options)
+end
+
+function T.recovery_has_a_hard_deadline_and_fails_queued_work_without_dispatch()
+	with_proxy(function(owner)
+		local serial = port(owner)
+		local dispatched = false
+		local first = send(owner, serial.slave_name, 'AT+SILENT', { timeout_s = 0.01 })
+		local second = send(owner, serial.slave_name, 'AT+NEXT', {
+			on_dispatch = function() dispatched = true end,
+		})
+		local started = fibers.now()
+		assert(fibers.perform(first:recv_op()).err == 'at_command_timeout')
+		local failed = fibers.perform(second:recv_op())
+		assert(failed.err == 'at_recovery_failed', tostring(failed.err))
+		assert(fibers.now() - started < 0.6, 'Recovery exceeded its bounded budget')
+		assert(not dispatched, 'Normal command reached an unsynchronised port')
+	end, { drain_timeout_s = 0.01, recovery = { timeout_s = 0.12, probe_timeout_s = 0.03, quiet_s = 0.01 } })
+end
+
+function T.queued_requests_expire_and_never_dispatch_after_their_deadline()
+	with_proxy(function(owner)
+		local serial = port(owner)
+		local started, wait_started = signal()
+		local dispatched = false
+		assert(owner:spawn(function()
+			expect(serial, 'AT+ONE'); started()
+			sleep.sleep(0.08); respond(serial, 'first')
+			serial:expect_no_data(0.03, 'expired queued request dispatched')
+		end))
+		local first = send(owner, serial.slave_name, 'AT+ONE')
+		wait_started()
+		local second = send(owner, serial.slave_name, 'AT+EXPIRED', {
+			queue_timeout_s = 0.02, on_dispatch = function() dispatched = true end,
+		})
+		local failed = fibers.perform(second:recv_op())
+		assert(failed.err == 'at_queue_timeout', tostring(failed.err))
+		result(first, 'first')
+		sleep.sleep(0.04)
+		assert(not dispatched)
+	end)
+end
+
+function T.owner_shutdown_interrupts_recovery_and_wakes_queued_callers()
+	with_proxy(function(owner, proxy)
+		local serial = port(owner)
+		local probing, wait_probing = signal()
+		assert(owner:spawn(function()
+			expect(serial, 'AT+SILENT')
+			expect(serial, 'AT'); probing()
+		end))
+		local first = send(owner, serial.slave_name, 'AT+SILENT', { timeout_s = 0.01 })
+		local second = send(owner, serial.slave_name, 'AT+NEXT')
+		assert(fibers.perform(first:recv_op()).err == 'at_command_timeout')
+		wait_probing()
+		fibers.perform(proxy:shutdown_op('test recovery shutdown'))
+		assert(fibers.perform(second:recv_op()).err == 'AT proxy closed')
+	end, recovery_options)
+end
+
+
+function T.failed_recovery_can_be_retried_by_a_later_request()
+	with_proxy(function(owner)
+		local serial = port(owner)
+		local responsive = false
+		assert(owner:spawn(function()
+			expect(serial, 'AT+SILENT')
+			repeat expect(serial, 'AT') until responsive
+			assert(serial:write('\r\nOK\r\n'))
+			expect(serial, 'AT'); assert(serial:write('\r\nOK\r\n'))
+			expect(serial, 'AT+LATER'); respond(serial, 'later')
+		end))
+		local first = send(owner, serial.slave_name, 'AT+SILENT', { timeout_s = 0.01 })
+		local failed = send(owner, serial.slave_name, 'AT+QUEUED')
+		assert(fibers.perform(first:recv_op()).err == 'at_command_timeout')
+		assert(fibers.perform(failed:recv_op()).err == 'at_recovery_failed')
+		responsive = true
+		result(send(owner, serial.slave_name, 'AT+LATER'), 'later')
+	end, { drain_timeout_s = 0.01, recovery = { timeout_s = 0.15, probe_timeout_s = 0.03, quiet_s = 0.01 } })
+end
+
+function T.recovery_quiet_period_ignores_periodic_known_unsolicited_notifications()
+	with_proxy(function(owner)
+		local serial = port(owner)
+		assert(owner:spawn(function()
+			expect(serial, 'AT+SILENT')
+			for _ = 1, 2 do
+				expect(serial, 'AT')
+				assert(serial:write('\r\nOK\r\n'))
+				for _ = 1, 3 do
+					sleep.sleep(0.005)
+					assert(serial:write('\r\n+CEREG: 1\r\n'))
+				end
+			end
+			expect(serial, 'AT+NEXT'); respond(serial, 'next')
+		end))
+		local first = send(owner, serial.slave_name, 'AT+SILENT', { timeout_s = 0.01 })
+		local next_request = send(owner, serial.slave_name, 'AT+NEXT')
+		assert(fibers.perform(first:recv_op()).err == 'at_command_timeout')
+		result(next_request, 'next')
+	end, recovery_options)
+end
+
+function T.recovery_deadline_also_bounds_a_blocked_writer()
+	run.run(function(owner)
+		local original = file.open
+		owner:finally(function() file.open = original end)
+		local closed = 0
+		file.open = function(_, mode)
+			return {
+				terminate = function() closed = closed + 1 end,
+				setvbuf = function() end,
+				write = function() assert(mode == 'w'); return fibers.perform(op.never()) end,
+			}
+		end
+		local started = fibers.now()
+		local ok, err = fibers.perform(recovery_mod.run_op('/test/blocked-write', {
+			timeout_s = 0.03, probe_timeout_s = 0.01, quiet_s = 0.01,
+		}))
+		assert(not ok and err == 'AT recovery deadline exceeded', tostring(err))
+		assert(fibers.now() - started < 0.15)
+		assert(closed == 2, 'Both recovery streams must close before returning')
 	end)
 end
 
