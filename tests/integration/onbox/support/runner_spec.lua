@@ -1306,13 +1306,13 @@ function tests.modem_wait_propagates_reset_failure_without_looping()
 end
 
 ---@return nil
-function tests.modem_probe_rejects_missing_at_port_before_remote_actions()
+function tests.modem_probe_rejects_missing_mm_object_before_remote_actions()
 	local modems = modem.new({ ssh = {
-		upload = function() error('Must not upload for a missing AT port') end,
-		run = function() error('Must not pause ModemManager for a missing AT port') end,
+		upload = function() error('Must not upload for a missing object') end,
+		run = function() error('Must not run commands for a missing object') end,
 	} })
 	rejects(function() modems:probe({ imei = '000000000000003' }, { 'AT' }) end,
-		'No AT port reported by ModemManager for modem …0003')
+		'No ModemManager object for modem …0003')
 end
 
 ---@return nil
@@ -1335,7 +1335,7 @@ function tests.modem_reset_waits_for_new_ids_instead_of_accepting_stale_disabled
 end
 
 ---@return nil
-function tests.at_probe_uploads_once_and_resumes_modemmanager_with_a_watchdog()
+function tests.at_probe_uploads_once_and_uses_current_mm_object_without_pausing_manager()
 	local uploads, commands = 0, {}
 	local box = { args = { runtime = '/root/example' }, remote = '/tmp/example', ssh = {
 		upload = function(_, path, destination)
@@ -1349,11 +1349,11 @@ function tests.at_probe_uploads_once_and_resumes_modemmanager_with_a_watchdog()
 		end,
 	} }
 	local modems = modem.new(box)
-	for _ = 1, 2 do modems:probe({ at_port = '/dev/example' }, { 'AT', 'AT+CSQ' }) end
+	for _ = 1, 2 do modems:probe({ id = '7' }, { 'AT', 'AT+CSQ' }) end
 	equal(uploads, 1)
 	equal(#commands, 2)
-	assert(commands[1]:find("trap 'kill -CONT", 1, true))
-	assert(commands[1]:find('(sleep 20;', 1, true))
+	assert(not commands[1]:find('kill', 1, true) and not commands[1]:find('sleep', 1, true))
+	assert(commands[1]:find("'/org/freedesktop/ModemManager1/Modem/7'", 1, true))
 	assert(commands[1]:find("'AT' 'AT+CSQ'", 1, true))
 end
 
@@ -1838,6 +1838,33 @@ function tests.zzz_post_spawn_lease_retirement_failure_is_owned_and_contained()
 		equal(record.status, 'provisional')
 		equal(record.identity, nil)
 		equal(box.process.tombstone[owned_pid], nil)
+	end)
+end
+
+
+function tests.at_probe_executes_deployed_mm_transport_and_decodes_payload_without_stopping_manager()
+	with_session(function(box, temp)
+		local mmcli = temp .. '/mmcli'
+		util.write(mmcli, [=[#!/bin/sh
+test "$1" = '-m' || exit 1
+test "$2" = '/org/freedesktop/ModemManager1/Modem/7' || exit 2
+case "$4" in
+ --command=AT) printf "response: ''\\n" ;;
+ '--command=AT+CGACT?') printf "response: '+CGACT: 1,1'\\n" ;;
+ *) exit 3 ;;
+esac
+]=])
+		assert(stat.chmod(mmcli, 448))
+		local lua_path = repo .. '/vendor/lua-fibers/src/?.lua;' .. repo .. '/vendor/lua-fibers/src/?/init.lua;'
+			.. repo .. '/vendor/lua-bus/src/?.lua;' .. repo .. '/vendor/lua-trie/src/?.lua;;'
+		local command = 'env PATH=' .. quote(temp .. ':' .. (os.getenv('PATH') or ''))
+			.. ' LUA_PATH=' .. quote(lua_path) .. ' luajit ' .. quote(here .. '/at_probe.lua')
+			.. ' ' .. quote(repo .. '/src') .. ' /org/freedesktop/ModemManager1/Modem/7 AT ' .. quote('AT+CGACT?')
+		local result = box.process:run(command, { timeout = 5 })
+		equal(result.code, 0)
+		local replies = util.decode(result.stdout)
+		equal(#replies.AT, 0)
+		equal(replies['AT+CGACT?'][1], '+CGACT: 1,1')
 	end)
 end
 

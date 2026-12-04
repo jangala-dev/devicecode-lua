@@ -4,6 +4,8 @@ local hal_types = require "services.hal.types.core"
 local capability_args = require "services.hal.types.capability_args"
 local modem_driver = require "services.hal.drivers.modem"
 local attempts_counter = require "services.hal.managers.modemcard.attempts_counter"
+local at = require "services.hal.backends.modem.at"
+local at_proxy = require "services.hal.backends.modem.at_proxy"
 
 -- Fiber modules
 local fibers = require "fibers"
@@ -403,6 +405,16 @@ function ModemcardManager.start(logger, dev_ev_ch, cap_emit_ch)
 		return "Failed to create child scope: " .. tostring(err)
 	end
 	ModemcardManager.scope = scope
+
+	local proxy = at_proxy.new({ log = logger })
+	local started, proxy_err = proxy:start(scope)
+	if not started then scope:cancel(proxy_err); return tostring(proxy_err) end
+	local bound, bind_err = at.bind_proxy(proxy)
+	if not bound then scope:cancel(bind_err); return tostring(bind_err) end
+	scope:finally(function()
+		at.clear_bound_proxy(proxy)
+		proxy:terminate('modemcard manager stopped')
+	end)
 
 	-- Print out manager stack trace if scope closes on a failure
 	scope:finally(function()

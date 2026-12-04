@@ -451,7 +451,8 @@ local function get_identity(address)
 		error("Failed to determine modem control port")
 	end
 
-	-- ModemManager may hold the primary AT port open.
+	-- Preserve the reported AT port as identity metadata. AT requests use the
+	-- ModemManager object address; Devicecode never opens this serial port.
 	local at_port = modem_info.at_ports and (modem_info.at_ports[2] or modem_info.at_ports[1]) or nil
 	if not at_port then
 		error("Failed to determine modem AT port")

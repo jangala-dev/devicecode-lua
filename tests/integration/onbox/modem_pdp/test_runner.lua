@@ -287,7 +287,7 @@ end
 
 ---@return nil
 function tests.rollback_does_not_require_at_ports_and_restarts_after_reset_error()
-	for _, fail_step in ipairs({ 'none', 'reset', 'resume' }) do
+	for _, fail_step in ipairs({ 'none', 'reset' }) do
 		local calls = {}
 		local instance = runner.from_session({ args = {} })
 		instance.runtime = {
@@ -295,10 +295,7 @@ function tests.rollback_does_not_require_at_ports_and_restarts_after_reset_error
 			service = function(_, action) calls[#calls + 1] = action end,
 		}
 		instance.modems = {
-			resume_manager = function()
-				calls[#calls + 1] = 'resume'
-				if fail_step == 'resume' then error('resume failed') end
-			end,
+
 			clean_boot = function(_, targets, require_at)
 				equal(targets, instance.targets)
 				equal(require_at, nil)
@@ -310,7 +307,7 @@ function tests.rollback_does_not_require_at_ports_and_restarts_after_reset_error
 		local ok, err = pcall(function() instance:rollback() end)
 		equal(ok, fail_step == 'none')
 		if fail_step ~= 'none' then assert(tostring(err):find(fail_step .. ' failed', 1, true)) end
-		equal(calls, { 'resume', 'restore', 'reset', 'start' })
+		equal(calls, { 'restore', 'reset', 'start' })
 	end
 end
 
