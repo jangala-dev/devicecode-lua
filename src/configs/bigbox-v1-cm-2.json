@@ -1879,6 +1879,12 @@
             {
               "type": "TimeTrigger",
               "duration": 60
+            },
+            {
+              "type": "DiffTrigger",
+              "diff_method": "percent",
+              "threshold": 5,
+              "max_interval": 900
             }
           ]
         },

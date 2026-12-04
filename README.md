@@ -47,8 +47,7 @@ a report. Processing state is separate for each device/metric/modem endpoint.
 | Modem RSSI | Absolute change of 5 dB |
 | Modem RSRP | Existing 5% relative step, with periodic refresh |
 | MCU charger `vin` / `vsys` | Absolute change of 50 mV |
-| MCU allocation, `bigbox-v1-cm` | Existing 60-second time trigger, then 5% relative change |
-| MCU allocation, `bigbox-v1-cm-2` | Existing 60-second time trigger |
+| MCU allocation, both v1 targets | Existing 60-second time trigger, then 5% relative change |
 | `system.heartbeat` | Unfiltered constant `1`, refreshed every 30 seconds and coalesced into one-minute publishes |
 
 All listed change filters include `max_interval: 900`. The first observation
@@ -69,9 +68,9 @@ at 60 seconds in all shipped configs, inside the existing two-minute online
 window during normal delivery.
 
 These initial thresholds were selected from seven days of Grafana telemetry
-and a one-hour local capture. The two MCU profiles showed very different
-allocation patterns; this distinction does not establish their cause. A 5%
-allocation filter suppressed most records on CM, but almost none on CM-2.
+and a one-hour local capture. Both v1 targets use the same MCU allocation
+pipeline. The 5% filter suppressed most records on CM, but almost none on CM-2
+in the observed capture because its allocation swings were larger.
 RSRP retains its existing relative step because smaller absolute steps could
 increase traffic.
 
