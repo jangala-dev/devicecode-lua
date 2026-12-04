@@ -107,6 +107,16 @@ end
 function M.next_service_event_op(state)
 	local sources = {
 		{
+			name = 'wired_layout',
+			enabled = function () return state.wired_layout_watch ~= nil end,
+			try_now = function ()
+				return recv_now(state.wired_layout_watch, function(ev) return { kind = 'wired_layout_changed', ev = ev } end)
+			end,
+			recv_op = function ()
+				return recv_op(state.wired_layout_watch, function(ev) return { kind = 'wired_layout_changed', ev = ev } end)
+			end,
+		},
+		{
 			name = 'completion',
 			try_now = function () return recv_now(state.done_rx, M.map_completion) end,
 			recv_op = function () return recv_op(state.done_rx, M.map_completion) end,
