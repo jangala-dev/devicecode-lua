@@ -60,9 +60,11 @@ function M.emit(svc, snapshot, state, now)
 		if available then
 			if not errors.poe then gauge_tree(id, surface.poe, 'poe') end
 			local link = surface.link or {}
-			for _, field in ipairs({ 'state', 'speed_mbps', 'duplex', 'auto_negotiation', 'media' }) do
+			for _, field in ipairs({ 'state', 'speed_mbps', 'duplex', 'auto_negotiation', 'media', 'admin_enabled' }) do
 				gauge(id, 'link.' .. field, link[field])
 			end
+			if type(link.flow_control) == 'table' then gauge_tree(id, link.flow_control, 'link.flow_control')
+			else gauge(id, 'link.flow_control', link.flow_control) end
 			local a = not errors.vlan and surface.observed and surface.observed.attachment or {}
 			gauge(id, 'vlan.mode', a.mode); gauge(id, 'vlan.pvid', a.pvid)
 			gauge(id, 'vlan.ingress_filter', a.ingress_filter)

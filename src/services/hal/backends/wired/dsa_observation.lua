@@ -40,13 +40,24 @@ function M.counters(text, direct)
 		if direct then
 			-- The separate MT7981 WAN MAC has different hardware statistic names.
 			dst.bytes, dst.packets = raw[direction .. '_bytes'], raw[direction .. '_packets']
-			dst.errors = direction == 'rx' and raw.rx_fcs_errors or nil
+			if direction == 'rx' then
+				dst.drops, dst.crc_errors = raw.rx_overflow, raw.rx_fcs_errors
+				dst.checksum_errors = raw.rx_checksum_errors
+				dst.undersize_packets, dst.oversize_packets = raw.rx_short_errors, raw.rx_long_errors
+				dst.pause_frames = raw.rx_flow_control_packets
+				if dst.crc_errors or dst.checksum_errors then
+					dst.errors = (dst.crc_errors or 0) + (dst.checksum_errors or 0)
+					dst.errors_hard = dst.errors
+				end
+			else dst.drops, dst.collisions = raw.tx_skip, raw.tx_collisions end
+			-- mtk_eth_soc extends its hardware registers into u64 driver totals.
+			for field in pairs(dst) do out.widths[direction .. '.' .. field] = 64 end
 		end
 		if dst.unicast_packets and dst.multicast_packets and dst.broadcast_packets then
 			dst.packets = (dst.unicast_packets + dst.multicast_packets + dst.broadcast_packets) % 4294967296
 			out.widths[direction .. '.packets'] = 32
 		end
-		if dst.crc_errors ~= nil then
+		if not direct and dst.crc_errors ~= nil then
 			dst.errors = dst.crc_errors + (dst.alignment_errors or 0) + (dst.fragments or 0) + (dst.jabbers or 0)
 		end
 		for i, suffix in ipairs(BUCKETS) do

@@ -1091,7 +1091,8 @@ function T.wired_counter_uses_scalar_namespace_and_delta_pipeline()
 		emitter.emit(svc, snap, state, 6)
 		local second = assert(recv_metric(clock, sub, 0.5), 'wired delta must reach Metrics')
 		assert(second.payload.value == 500)
-		assert(second.topic[5] == 'wired' and second.topic[6] == 'p' and second.topic[7] == 'rx' and second.topic[8] == 'bytes')
+		assert(second.topic[5] == 'wired' and second.topic[6] == 'p'
+			and second.topic[7] == 'rx' and second.topic[8] == 'bytes')
 		stop_scope(running)
 	end, { timeout = 3 })
 end
