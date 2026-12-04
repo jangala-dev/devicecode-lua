@@ -93,56 +93,54 @@ credentials, private SIM keys, or the preserved context-definition tail.
 
 PDP commands are allowed in disabled or registered state; restart is allowed from
 any state. Unsupported manufacturers retain their existing enable/connect behavior.
-The backend prefers the secondary AT port and falls back to the primary AT port
-when no secondary port is available.
+The backend retains reported AT-port metadata for inventory; ModemManager
+selects the port used for AT commands.
 Changing this setting does not immediately disconnect an already connected modem;
 it is enforced the next time an autoconnecting modem is disabled. Modems with
 autoconnect disabled are not reconfigured or restarted.
 
 ### AT command ownership
 
-AT callers use `services.hal.backends.modem.at.send_op(port, command, opts)`.
-The modemcard manager starts and binds a scoped `at_proxy`, following the UCI
-manager's explicit lifetime ownership. One bounded FIFO worker serves each
-canonical serial-port path, so different drivers and fibers share a port while
-separate modems can progress concurrently. The default queue capacity is 16
-waiting commands per port; a full queue returns `AT proxy busy` without dispatch.
-Queued requests whose callers cancel are skipped; their bounded mailbox slots
-are released when the worker reaches those entries. Request options are copied
-at admission.
+AT callers use `services.hal.backends.modem.at.send_op(address, command, opts)`,
+where `address` is the current ModemManager object path (or its numeric ID).
+The modemcard manager owns a scoped FIFO worker per canonical modem object.
+Different modems progress concurrently. Idle queues retire instead of retaining
+workers for every old object after modem re-enumeration.
 
-`opts.timeout_s` defaults to 10 seconds and starts when the worker begins the
-exchange. `opts.queue_timeout_s` separately bounds queue waiting to 30 seconds
-by default; an expired request returns `at_queue_timeout` and never dispatches.
-Caller/RPC cancellation withdraws queued work and abandons only the wait for an
-active command, whose worker still owns the exchange.
+The transport submits `mmcli -m <object> --command=<command>` with structured
+argv and null stdin; it never opens a serial port or silently falls back to one.
+ModemManager owns the serial exchange and coordinates it with its own commands.
+Callers receive payload lines and an optional error; ModemManager consumes the
+final result framing, so Devicecode does not wait for another `OK`. The adapter
+parses mmcli's multiline `response: '...'` wrapper while preserving apostrophes.
 
-A command timeout returns `nil, 'at_command_timeout'`. The worker allows 100 ms
-for the original reader to drain a late terminal. If none arrives, it closes and
-joins that exchange before probing `AT` with one recovery reader. Recovery
-requires two acknowledged probes, each followed by 500 ms without response
-activity; known registration and Quectel URCs do not restart that quiet interval.
-Each probe waits up to one second, within a total recovery budget of 10 seconds
-including writes. Failed recovery returns `at_recovery_failed` to pending
-requests. A later request retries recovery before its command can dispatch.
-Recovery never retries the original command or changes its timeout result.
+Each modem permits one active submission and 16 queued requests. Queue waiting
+is bounded to 30 seconds by default (`opts.queue_timeout_s`); expired or cancelled
+queued requests never dispatch. Active exchanges retain worker ownership when a
+caller leaves. `opts.timeout_s` defaults to ten seconds, three for PDP requests.
+The worker bounds local waiting, cancels and joins the scoped mmcli process on
+timeout, then lets the next request proceed through ModemManager's own queue.
+mmcli 1.22 subtracts one second from its client timeout for the AT command, so the
+adapter supplies the rounded-up command timeout plus one second.
 
-This is a best-effort resynchronisation heuristic: arbitrarily delayed replies
-can remain ambiguous, and another process may consume a response. Logs record
-command timeouts and recovery start, success and failure without command
-arguments. Modem port information publishes before optional identity/firmware
-refreshes, so a firmware lookup cannot hide the network interface from GSM/NET.
-The RM520 firmware reader consumes the final `OK` as well as the version line.
+There is no raw-port polling/draining recovery in Devicecode. Errors, missing
+objects and permission failures return typed errors without exposing raw command
+arguments or payloads. In particular, `at_mm_debug_required` means the daemon
+must run with `--debug`, or be built with `with-at-command-via-dbus` enabled.
+Changing only its log level does not enable the debug-only command API. This is
+a deployment prerequisite; the Lua transport does not restart or reconfigure
+ModemManager automatically.
 
-Standalone tools must explicitly create/start/bind a proxy under their lifetime
-scope and perform `proxy:shutdown_op()` before normal completion. Owner
-cancellation closes active exchanges and wakes pending callers. Rebinding waits
-until the previous proxy has finished closing its readers. The low-level
-`at_transport` module is reserved for the proxy and transport tests.
+Standalone tools explicitly start/bind a proxy under their lifetime scope and
+perform `proxy:shutdown_op()` before completion. Owner shutdown cancels active
+subprocesses and wakes pending callers. Rebinding waits for previous resources
+to close. `opts.on_dispatch` conservatively records a submission attempt, not
+proof of a physical serial write. Settings still require read-back verification
+when the submission outcome is uncertain.
 
-This coordinates Devicecode callers within one process. ModemManager and other
-processes opening the same port remain independent owners; selecting the second
-reported AT port does not reserve it exclusively for Devicecode.
+The driver publishes port information before optional identity/firmware work,
+so a failed firmware query cannot hide the network interface from GSM/NET.
+Reported AT-port metadata does not imply Devicecode owns or opens those ports.
 
 ### Cellular generations
 
