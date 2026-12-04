@@ -141,6 +141,7 @@ when the submission outcome is uncertain.
 The driver publishes port information before optional identity/firmware work,
 so a failed firmware query cannot hide the network interface from GSM/NET.
 Reported AT-port metadata does not imply Devicecode owns or opens those ports.
+The on-box AT probe uses this same transport and leaves ModemManager running.
 
 ### Cellular generations
 
