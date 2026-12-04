@@ -7,6 +7,75 @@ local processing = require 'services.metrics.processing'
 
 local T = {}
 
+local function with_clock(fn)
+	local runtime = require 'fibers.runtime'
+	local previous_now = runtime.now
+	local now = 0
+	runtime.now = function() return now end
+	local ok, err = pcall(fn, function(value) now = value end)
+	runtime.now = previous_now
+	assert(ok, err)
+end
+
+function T.diff_trigger_refreshes_unchanged_values_without_delaying_changes()
+	with_clock(function(set_time)
+		local trigger = assert(processing.DiffTrigger.new({
+			diff_method = 'absolute', threshold = 2, max_interval = 900,
+		}))
+		local state = trigger:new_state()
+		assert(select(2, trigger:run(47, state)) == false)
+		set_time(1)
+		assert(select(2, trigger:run(70, state)) == false, 'large changes must pass immediately')
+		set_time(900)
+		assert(select(2, trigger:run(70, state)) == true, 'a change restarts the refresh deadline')
+		set_time(901)
+		assert(select(2, trigger:run(70, state)) == false, 'unchanged values need a periodic refresh')
+		trigger:reset(state)
+		set_time(1800)
+		assert(select(2, trigger:run(70, state)) == true)
+		set_time(1801)
+		assert(select(2, trigger:run(70, state)) == false, 'publishing must not erase the refresh state')
+	end)
+end
+
+function T.diff_trigger_refresh_state_is_per_endpoint_and_does_not_invent_samples()
+	with_clock(function(set_time)
+		local trigger = assert(processing.DiffTrigger.new({
+			diff_method = 'percent', threshold = 5, max_interval = 900,
+		}))
+		local a = trigger:new_state()
+		trigger:run(90000, a)
+		set_time(100)
+		local b = trigger:new_state()
+		trigger:run(90000, b)
+		set_time(900)
+		assert(select(2, trigger:run(90000, a)) == false)
+		assert(select(2, trigger:run(90000, b)) == true, 'other endpoints keep their own deadlines')
+		set_time(3000)
+		assert(select(2, trigger:run(90000, a)) == false, 'resume with one actual sample after a gap')
+		assert(select(2, trigger:run(90000, a)) == true, 'do not catch up with obsolete refreshes')
+	end)
+end
+
+function T.diff_trigger_without_refresh_preserves_legacy_behavior()
+	with_clock(function(set_time)
+		local trigger = assert(processing.DiffTrigger.new({ diff_method = 'any-change' }))
+		local state = trigger:new_state()
+		trigger:run(true, state)
+		set_time(100000)
+		assert(select(2, trigger:run(true, state)) == true)
+	end)
+end
+
+function T.diff_trigger_rejects_invalid_refresh_intervals()
+	for _, interval in ipairs({ 0, -1, '900', false, math.huge, 0 / 0 }) do
+		local block, err = processing.DiffTrigger.new({
+			diff_method = 'absolute', threshold = 2, max_interval = interval,
+		})
+		assert(block == nil and err ~= nil, 'invalid refresh interval must be rejected')
+	end
+end
+
 function T.diff_trigger_absolute()
 	local trigger = processing.DiffTrigger.new({
 		threshold   = 5,

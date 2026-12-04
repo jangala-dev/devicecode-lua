@@ -138,6 +138,52 @@ end
 
 local T = {}
 
+function T.cloud_heartbeat_remains_fresh_across_idle_publish_windows()
+	runfibers.run(function(scope)
+		local clock = new_test_clock()
+		scope:finally(function() clock:restore() end)
+		local bus = make_bus()
+		local conn = bus:connect()
+		conn:retain({ 'cap', 'fs', 'credentials', 'state' }, 'added')
+		start_mock_hal(conn, scope)
+		conn:retain({ 'state', 'time', 'synced' }, true)
+
+		local file = assert(io.open('../src/configs/bigbox-v1-cm-2.json', 'r'))
+		local cfg = assert(json.decode(file:read('*a'))).metrics
+		file:close()
+		-- Exercise shipped processors through the normal publisher without real HTTP.
+		for _, entry in pairs(cfg.data.pipelines) do entry.protocol = 'bus' end
+		conn:retain({ 'cfg', 'metrics' }, cfg)
+		local result_sub = conn:subscribe(
+			{ 'obs', 'v1', 'metrics', 'output', 'system', 'heartbeat' }, { queue_len = 10 })
+		local metrics_scope = start_metrics(bus, scope)
+		flush_ticks()
+
+		-- Start just after the publisher so a full-period-old heartbeat is exposed.
+		clock:advance(0.1)
+		local base = require 'devicecode.service_base'
+		local system = require 'services.system'
+		local producer_scope = scope:child()
+		producer_scope:spawn(system._test.cloud_heartbeat_fiber, base.new(conn, { name = 'system' }))
+		flush_ticks()
+		for tick = 1, 2 do
+			clock:advance(30)
+			flush_ticks()
+			clock:advance(29.9)
+			flush_ticks()
+			local ready, msg = time_harness.try_op_now(function() return result_sub:recv_op() end)
+			assert(ready and msg, 'idle heartbeat must be published in every one-minute window')
+			assert(msg.payload.value == 1)
+			local age_ms = clock:realtime() * 1000 - msg.payload.time
+			assert(age_ms <= 30001, 'heartbeat must retain freshness margin inside the online window')
+			if tick == 1 then clock:advance(0.1); flush_ticks() end
+		end
+		stop_scope(producer_scope)
+		stop_scope(metrics_scope)
+		clock:restore()
+	end, { timeout = 180 })
+end
+
 -- Publish a metric and verify the processed value is re-published on the bus.
 function T.metric_published_via_bus()
 	runfibers.run(function(scope)
