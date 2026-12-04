@@ -12,7 +12,7 @@ function M.normalise(value)
 	for k in pairs(value) do
 		if k ~= 'bridge' then return nil, 'unknown net.wired field: ' .. tostring(k) end
 	end
-	if not linux_name(value.bridge) or #value.bridge > 9 then
+	if not linux_name(value.bridge) or #value.bridge > 9 or value.bridge == 'eth0' or value.bridge == 'wwan' then
 		return nil, 'net.wired.bridge must be a Linux name of at most 9 characters (room for VLAN suffix)'
 	end
 	return { bridge = value.bridge }
@@ -23,9 +23,17 @@ function M.compile(intent, layout)
 	if type(layout) ~= 'table' or layout.schema ~= 'devicecode.wired.layout/1' then
 		return nil, 'wired_layout_missing'
 	end
+	local cfg, cfg_err = M.normalise(intent.wired)
+	if not cfg then return nil, cfg_err end
 	local out = tablex.deep_copy(intent)
 	local switch = { bridge = intent.wired.bridge, ports = {}, vlans = {}, segments = {}, layout_rev = layout.rev }
 	local devices, vids = {}, {}
+	local endpoints = {}
+	for id, iface in pairs(intent.interfaces or {}) do
+		local dev = iface.endpoint and (iface.endpoint.ifname or iface.endpoint.device or iface.endpoint.name)
+		if dev then endpoints[dev] = id end
+	end
+	if endpoints[switch.bridge] then return nil, 'switch_bridge_conflicts_with_endpoint' end
 	for _, id in ipairs(tablex.sorted_keys(layout.ports or {})) do
 		local port = layout.ports[id]
 		local dev, a = port.device, port.attachment or {}
@@ -41,6 +49,7 @@ function M.compile(intent, layout)
 				return nil, 'wired_wan_binding_mismatch:' .. id
 			end
 		else
+			if endpoints[dev] then return nil, 'wired_port_used_by_endpoint:' .. dev end
 			switch.ports[#switch.ports + 1] = dev
 			local members, native = {}, a.mode == 'access' and a.segment or a.native_segment
 			if port.enabled ~= false and a.mode ~= 'none' then
@@ -81,6 +90,13 @@ function M.compile(intent, layout)
 		end
 	end
 	for seg, vid in pairs(switch.segments) do
+		local child = switch.bridge .. '.' .. vid
+		for id, existing in pairs(out.interfaces) do
+			if endpoints[child] then return nil, 'wired_vlan_used_by_endpoint:' .. child end
+			for _, dev in ipairs(existing.members or {}) do
+				if dev == child then return nil, 'wired_vlan_already_bridged:' .. id end
+			end
+		end
 		local iface = out.interfaces[seg] or { kind = 'bridge', role = 'lan', segment = seg }
 		if iface.kind ~= 'bridge' then return nil, 'wired_segment_requires_bridge:' .. seg end
 		iface.members = tablex.deep_copy(iface.members or {})
