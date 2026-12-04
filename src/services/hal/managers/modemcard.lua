@@ -406,7 +406,7 @@ function ModemcardManager.start(logger, dev_ev_ch, cap_emit_ch)
 	end
 	ModemcardManager.scope = scope
 
-	local proxy = at_proxy.new()
+	local proxy = at_proxy.new({ log = logger })
 	local started, proxy_err = proxy:start(scope)
 	if not started then scope:cancel(proxy_err); return tostring(proxy_err) end
 	local bound, bind_err = at.bind_proxy(proxy)

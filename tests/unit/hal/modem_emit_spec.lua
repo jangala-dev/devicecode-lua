@@ -1,4 +1,6 @@
 local safe = require 'coxpcall'
+local fibers = require 'fibers'
+local op = require 'fibers.op'
 local pulse = require 'fibers.pulse'
 local cache = require 'shared.cache'
 local runfibers = require 'tests.support.run_virtual_fibers'
@@ -158,6 +160,30 @@ function tests.test_modem_non_emitting_group_remains_requestable()
 	end)
 	network.does_emit = original
 	assert(ok, err)
+end
+
+function tests.test_modem_ports_publish_even_when_optional_identity_read_stalls()
+	runfibers.run_auto(function(owner)
+		local m = modem()
+		local published = pulse.new()
+		local version = published:version()
+		local snapshot
+		m._get_group = function(_, group)
+			if group == 'identity' then return fibers.perform(op.never()) end
+			local values = group == 'ports' and { net_ports = { 'wwan1' } } or {}
+			return values, '', timestamps_for(group, 101)
+		end
+		m._emit_meta = function() return true end
+		m._emit_state = function(_, _, payload)
+			if payload.values.net_ports then snapshot = payload; published:signal() end
+			return true
+		end
+		assert(owner:spawn(function() m:emitter() end))
+		m.state_pulse:signal()
+		published:changed(version)
+		eq(snapshot.values.net_ports[1], 'wwan1')
+		eq(snapshot.observed_at.net_ports, 101)
+	end)
 end
 
 return tests
