@@ -26,7 +26,8 @@ end
 local function snapshot()
 	return {
 		surfaces = { p = { source = { component = 'switch', observed_surface = 'lan1' },
-			availability = { state = 'available' }, link = { state = 'up', speed_mbps = 1000 },
+			availability = { state = 'available' }, link = { state = 'up', speed_mbps = 1000,
+				flow_control = { rx = true, tx = false }, admin_enabled = false },
 			observed = { attachment = { mode = 'access', pvid = 32, vlans = { 32 } } } } },
 		counters = { p = { counters = { rx = { bytes = 100 }, sampled_at = 1, widths = { ['rx.bytes'] = 64 } } } },
 		observations = { switch = { status = { available = true }, topology = { lldp_neighbor = { lan1 = 'AP' } } } },
@@ -38,6 +39,9 @@ function T.scalar_observations_reach_common_names_without_inventing_switch_senso
 	metrics.emit(svc, snap, state, 1)
 	assert(values['wired.p.rx.bytes'].name == 'wired_counter' and values['wired.p.rx.bytes'].value == 0)
 	assert(values['wired.p.link.speed_mbps'].value == 1000)
+	assert(values['wired.p.link.flow_control.rx'].value == true)
+	assert(values['wired.p.link.flow_control.tx'].value == false)
+	assert(values['wired.p.link.admin_enabled'].value == false)
 	assert(values['wired.p.vlan.pvid'].value == 32)
 	assert(values['wired.switch.lldp_neighbors'].value:find('AP'))
 	assert(not values['wired.switch.power.poe.temperature_c'])

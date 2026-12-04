@@ -304,3 +304,9 @@ test-openwrt-mdns-repeater:
 .PHONY: test-mdns-repeater-init-contract
 test-mdns-repeater-init-contract:
 	./tests/test_mdns_repeater_init_contract.sh
+
+# Explicit: changes only a disposable QEMU guest and restores its network config.
+.PHONY: test-getbox-dsa-switch
+test-getbox-dsa-switch:
+	./scripts/wait-ssh
+	./tests/test_getbox_dsa_switch.sh

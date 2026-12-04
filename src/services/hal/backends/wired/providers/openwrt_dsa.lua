@@ -68,6 +68,7 @@ function Provider:panel()
 			local speed, duplex = tostring(row.speed or ''):match('^(%d+)([FH])$')
 			s.link = { state = row.carrier == true and 'up' or 'down', speed_mbps = tonumber(speed),
 				duplex = duplex == 'F' and 'full' or (duplex == 'H' and 'half' or nil),
+				admin_enabled = row.up,
 				auto_negotiation = row.autoneg, media = 'copper', flow_control = row['flow-control'] }
 			s.availability = { state = 'available' }
 		end
