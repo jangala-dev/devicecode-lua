@@ -703,6 +703,77 @@ function tests.test_gsm_member_interface_runs_only_while_connected()
 	os.remove(marker)
 end
 
+-- HAL takes restart and up/down through separate endpoints, so net must not
+-- send the next action for an interface until the last one has finished.
+function tests.test_gsm_member_interface_actions_run_one_at_a_time()
+	local marker = fresh_marker()
+	run_virtual_fibers.run_auto(function (scope)
+		local b = busmod.new()
+		local conn = b:connect()
+		local reader = b:connect()
+		local calls, log = {}, {}
+		local delay = { down = 0.2 }
+
+		local function action_op(name, req)
+			log[#log + 1] = 'begin ' .. name
+			return sleep.sleep_op(delay[name] or 0):wrap(function ()
+				log[#log + 1] = 'end ' .. name
+				return { ok = true, backend = 'test', interface = req.interface }
+			end)
+		end
+		local hal = success_hal(calls)
+		hal.restart_interface_op = function (_, req) return action_op('restart', req) end
+		hal.set_interface_state_op = function (_, req) return action_op(req.state, req) end
+
+		local c = cfg()
+		c.wan = {
+			members = {
+				modem_primary = { interface = 'modem_primary', source = { kind = 'gsm-uplink', id = 'primary' } },
+			},
+		}
+		local function uplink(connected)
+			conn:retain(topics.gsm_uplink('primary'), { connected = connected, available = true, linux = { ifname = 'wwan0' } })
+		end
+
+		uplink(true)
+		retain_network_config_status(conn, 'available')
+		local child = start_service(scope, conn, {
+			conn = conn,
+			config = c,
+			rev = 36,
+			hal = hal,
+			observe = false,
+			boot_window_s = math.huge,
+			start_marker = marker,
+		})
+		local view = reader:retained_view(topics.summary())
+		probe.wait_versioned_until('net running summary for ordered interface actions',
+			function () return view:version() end,
+			function (seen) return view:changed_op(seen) end,
+			function ()
+				local msg = view:get(topics.summary())
+				return msg and msg.payload and msg.payload.state == 'running' and msg.payload or nil
+			end,
+			{ timeout = 0.5 })
+		view:close()
+		fibers.perform(sleep.sleep_op(0.5))
+
+		-- A slow stop, then at once a reconnect and a report that changes nothing.
+		local n = #log
+		uplink(false)
+		uplink(true)
+		uplink(true)
+		fibers.perform(sleep.sleep_op(1))
+		local seen = {}
+		for i = n + 1, #log do seen[#seen + 1] = log[i] end
+		eq(table.concat(seen, ','), 'begin down,end down,begin restart,end restart')
+
+		child:cancel('test complete')
+		fibers.perform(child:join_op())
+	end)
+	os.remove(marker)
+end
+
 function tests.test_counter_metrics_publish_generic_topics_with_member_namespaces()
 	run_virtual_fibers.run_auto(function (scope)
 		local b = busmod.new()
