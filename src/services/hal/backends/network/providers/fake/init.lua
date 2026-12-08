@@ -96,6 +96,11 @@ function Provider:restart_interface_op(req)
 	return op.always({ ok = true, backend = 'fake', interface = req and req.interface or nil })
 end
 
+function Provider:set_interface_state_op(req)
+	self.last_interface_state = copy(req or {})
+	return op.always({ ok = true, backend = 'fake', interface = req and req.interface or nil })
+end
+
 function Provider:speedtest_op(req)
 	return op.always({
 		ok = true,

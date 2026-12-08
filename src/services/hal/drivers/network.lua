@@ -23,6 +23,7 @@ function Driver:read_counters_op(req) return self.provider:read_counters_op(req)
 function Driver:apply_live_weights_op(req) return self.provider:apply_live_weights_op(req) end
 function Driver:apply_shaping_op(req) return self.provider:apply_shaping_op(req) end
 function Driver:restart_interface_op(req) return self.provider:restart_interface_op(req) end
+function Driver:set_interface_state_op(req) return self.provider:set_interface_state_op(req) end
 function Driver:speedtest_op(req) return self.provider:speedtest_op(req) end
 
 function Driver:terminate(reason)
