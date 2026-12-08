@@ -141,13 +141,15 @@ end
 
 --- The lines of the system log worth keeping when a process was killed. The kernel
 --- says why it killed it, and procd what it did next. Other daemons' logs could hold
---- anything, and multi-line text can't be redacted one line at a time.
+--- anything, and multi-line text can't be redacted one line at a time. The register
+--- dump after a user fault is kern.debug, and would push the line that names the
+--- fault out of the kept tail.
 local function kernel_lines(text)
 	local kept = {}
 	for line in keep_tail(tostring(text), M.MAX_SCAN):gmatch('[^\n]+') do
 		-- The first facility.level on the line, then the process that logged it.
-		local facility, process = line:match('(%a+)%.%a+%s+([^%s:%[]+)')
-		if facility == 'kern' or process == 'procd' then
+		local facility, level, process = line:match('(%a+)%.(%a+)%s+([^%s:%[]+)')
+		if (facility == 'kern' and level ~= 'debug') or process == 'procd' then
 			kept[#kept + 1] = M.redact(line):sub(1, M.MAX_LINE)
 		end
 	end
