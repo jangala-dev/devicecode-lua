@@ -843,11 +843,13 @@ end
 -- names are allocated through names.lua before rendering.
 
 
-local function add_static_or_dhcp_interface(changes, known, ifsec, devname, proto, ipv4, auto)
+-- autostart false: netifd doesn't start the interface itself, but `ifup` and
+-- ubus `up` still do (net starts a cellular WAN interface once its modem connects).
+local function add_static_or_dhcp_interface(changes, known, ifsec, devname, proto, ipv4, enabled, autostart)
 	add_section(changes, known, 'network', ifsec, 'interface')
 	set_option(changes, 'network', ifsec, 'proto', proto)
-	set_option(changes, 'network', ifsec, 'auto', auto == false and '0' or '1')
-	set_option(changes, 'network', ifsec, 'disabled', auto == false and '1' or '0')
+	set_option(changes, 'network', ifsec, 'auto', (enabled == false or autostart == false) and '0' or '1')
+	set_option(changes, 'network', ifsec, 'disabled', enabled == false and '1' or '0')
 	set_option(changes, 'network', ifsec, 'device', devname)
 	if proto == 'static' then
 		local addr, prefix, netmask = cidr_to_addr_prefix(ipv4)
@@ -1001,7 +1003,7 @@ local function build_network_changes(intent, provider_config, name_ctx)
 		if proto == nil then proto = iface.role == 'wan' and 'dhcp' or 'static' end
 		if proto == 'manual' then proto = 'none' end
 		ipv4 = apply_mwan_network_defaults(ipv4, mwan_by_iface[ifid])
-		add_static_or_dhcp_interface(changes, known, ifsec, devname, proto, ipv4, iface.enabled ~= false)
+		add_static_or_dhcp_interface(changes, known, ifsec, devname, proto, ipv4, iface.enabled ~= false, iface.autostart)
 		if iface.mtu then set_option(changes, 'network', ifsec, 'mtu', iface.mtu) end
 
 		local segs = {}
@@ -2116,7 +2118,8 @@ function snapshot_from_packages(packages)
 				id = ifid,
 				segment = ifid,
 				role = sec.proto == 'dhcp' and 'wan' or 'lan',
-				enabled = sec.disabled ~= '1' and sec.auto ~= '0',
+				enabled = sec.disabled ~= '1',
+				autostart = sec.auto ~= '0',
 				kind = 'ethernet',
 				addressing = { ipv4 = { mode = sec.proto } },
 			}
@@ -2713,19 +2716,52 @@ local function start_mwan3_hotplug_check(self, name)
 	end)
 end
 
+-- The netifd name generated for a logical interface at the last apply; never
+-- allocate a new one here.
+local function applied_interface_name(self, id)
+	local names = self._last_name_ctx and self._last_name_ctx:snapshot().names.logical_interface or {}
+	return id ~= nil and names[tostring(id)] or nil
+end
+
 function Provider:restart_interface_op(req)
 	return fibers.run_scope_op(function()
 		if self.terminated then return { ok = false, err = 'provider terminated', backend = 'openwrt' } end
 		local id = req and req.interface
-		-- Look up the name generated at the last apply; never allocate a new one here.
-		local names = self._last_name_ctx and self._last_name_ctx:snapshot().names.logical_interface or {}
-		local name = id ~= nil and names[tostring(id)] or nil
+		local name = applied_interface_name(self, id)
 		if not name then return { ok = false, err = 'unknown interface ' .. tostring(id), backend = 'openwrt' } end
 		-- ifup takes the netifd interface down and up, so its DHCP client starts a new lease.
 		local ok, err = run_provider_command(self, { 'ifup', name })
 		if not ok then return { ok = false, err = err, backend = 'openwrt', interface = name } end
 		start_mwan3_hotplug_check(self, name)
 		return { ok = true, backend = 'openwrt', interface = name }
+	end):wrap(function(status, _report, result)
+		if status ~= 'ok' then return { ok = false, err = tostring(result or status), backend = 'openwrt' } end
+		return result
+	end)
+end
+
+-- Start or stop a netifd interface without restarting it: ubus `up` does
+-- nothing to an interface that is already up, and `down` nothing to one that
+-- is down. netifd keeps the result across a config reload.
+function Provider:set_interface_state_op(req)
+	return fibers.run_scope_op(function()
+		if self.terminated then return { ok = false, err = 'provider terminated', backend = 'openwrt' } end
+		local id = req and req.interface
+		local want = req and req.state
+		if want ~= 'up' and want ~= 'down' then
+			return { ok = false, err = 'state must be up or down', backend = 'openwrt' }
+		end
+		local name = applied_interface_name(self, id)
+		if not name then return { ok = false, err = 'unknown interface ' .. tostring(id), backend = 'openwrt' } end
+		if want == 'down' then
+			-- A pending check would repair mwan3 towards an uplink that is going away.
+			local check = self._mwan3_guards and self._mwan3_guards[name]
+			if check and check.scope and not check.repairing then check.scope:cancel('interface stopped') end
+		end
+		local ok, err = run_provider_command(self, { 'ubus', 'call', 'network.interface.' .. name, want })
+		if not ok then return { ok = false, err = err, backend = 'openwrt', interface = name } end
+		if want == 'up' then start_mwan3_hotplug_check(self, name) end
+		return { ok = true, backend = 'openwrt', interface = name, state = want }
 	end):wrap(function(status, _report, result)
 		if status ~= 'ok' then return { ok = false, err = tostring(result or status), backend = 'openwrt' } end
 		return result

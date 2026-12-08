@@ -45,6 +45,8 @@ function tests.test_gsm_uplink_ifname_realises_modem_interface()
 	eq(iface.role, 'wan')
 	eq(iface.endpoint.ifname, 'wwan1')
 	eq(iface.addressing.ipv4.metric, 12)
+	eq(iface.enabled, true)
+	eq(iface.autostart, false, 'net starts the modem interface once its uplink connects')
 	eq(realised.wan.members.modem_primary.interface, 'modem_primary')
 	eq(realised.wan.members.modem_secondary, nil)
 end
