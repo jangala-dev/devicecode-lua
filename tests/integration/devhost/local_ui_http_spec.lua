@@ -5,6 +5,7 @@
 -- faked so that APN persistence can be exercised without hardware.
 
 local cjson = require 'cjson.safe'
+local stdlib = require 'posix.stdlib'
 
 local runfibers = require 'tests.support.run_fibers'
 local harness = require 'tests.support.local_ui_devhost'
@@ -130,6 +131,35 @@ function T.devhost_local_ui_diagnostics_route_is_stubbed_for_now()
 		assert_not_nil(body.diagnostics, 'stub should preserve old diagnostics body shape')
 		assert_not_nil(body.diagnostics_logs, 'stub should preserve old diagnostics logs shape')
 	end, { timeout = 12 })
+end
+
+function T.devhost_local_ui_serves_guide_clips_and_manuals_with_their_types()
+	local root = assert(stdlib.mkdtemp('/tmp/devicecode-local-ui-guides-XXXXXX'))
+
+	local ok, err = pcall(runfibers.run, function (scope)
+		assert(os.execute("mkdir '" .. root .. "/guides'"))
+		for name, body in pairs({ ['index.html'] = '<!doctype html>', ['guides/step.gif'] = 'GIF89a',
+			['guides/manual.pdf'] = '%PDF-1.7' }) do
+			local f = assert(io.open(root .. '/' .. name, 'wb'))
+			f:write(body)
+			f:close()
+		end
+
+		local inst = harness.start(scope, { port = devhost_port(4), static_root = root })
+		harness.wait_http_ready(inst.base_url, { timeout = 5 })
+
+		for path, want in pairs({ ['/guides/step.gif'] = 'image/gif', ['/guides/manual.pdf'] = 'application/pdf' }) do
+			local status, body = harness.curl({
+				'--silent', '--show-error', '--max-time', '5', '--output', '/dev/null',
+				'--write-out', '%{content_type}\n__HTTP_STATUS__:%{http_code}',
+				inst.base_url .. path,
+			})
+			assert_eq(status, '200', path)
+			assert_eq(body, want, path .. ' content-type')
+		end
+	end, { timeout = 12 })
+	os.execute("rm -rf '" .. root .. "'")
+	if not ok then error(err, 0) end
 end
 
 return T
