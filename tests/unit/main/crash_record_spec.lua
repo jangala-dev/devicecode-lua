@@ -346,6 +346,35 @@ function T.system_log_lines_are_chosen_by_their_source_not_their_contents()
 	os.remove(path)
 end
 
+-- A user fault as an arm64 kernel logs it with debug.exception-trace=1.
+function T.a_fault_is_kept_without_its_register_dump()
+	local path = temp_path()
+	new_store(path):begin_run()
+	local at = 'Tue Dec  8 13:14:17 2026 '
+	local lines = {
+		at .. 'kern.info kernel: [29621.616458] luajit[17675]: unhandled exception: DABT (lower EL),'
+			.. ' ESR 0x0000000092000046, level 2 translation fault in libc.so[1360c,7f88e56000+87000]',
+		at .. 'kern.debug kernel: [29621.629925] CPU: 0 UID: 0 PID: 17675 Comm: luajit Tainted: G O 6.12.112 #0',
+		at .. 'kern.debug kernel: [29621.646820] pstate: 80000000 (Nzcv daif -PAN -UAO -TCO -DIT -SSBS BTYPE=--)',
+		at .. 'kern.debug kernel: [29621.653833] pc : 0000007f88e6960c',
+	}
+	for i = 29, 0, -1 do
+		lines[#lines + 1] = string.format(
+			'Tue Dec  8 13:14:17 2026 kern.debug kernel: [29621.663793] x%d: 0000007fd6f1a750 x%d: f436fff5fff7f021', i, i)
+	end
+	lines[#lines + 1] = 'Tue Dec  8 13:14:18 2026 daemon.info procd: Instance devicecode::instance1 s in a crash loop'
+	lines[#lines + 1] = ''
+	local store = restarted(path, {
+		read_system_log = function() return table.concat(lines, '\n') end,
+	})
+	local rec = store:next_pending(2000)
+	assert(rec.log:match('unhandled exception'), 'log: ' .. tostring(rec.log))
+	assert(rec.log:match('crash loop'), 'log: ' .. tostring(rec.log))
+	assert(not rec.log:match('x29:'), 'log: ' .. tostring(rec.log))
+	assert(not rec.log:match('pstate'), 'log: ' .. tostring(rec.log))
+	os.remove(path)
+end
+
 function T.a_very_long_system_log_line_is_not_kept_part_way_through()
 	local path = temp_path()
 	new_store(path):begin_run()
