@@ -129,6 +129,7 @@ local function speedtests_blocked_by_apply(state)
 end
 
 local ensure_speedtest_timers -- defined after schedule_speedtest_retry
+local reconcile_gsm_member_interfaces -- defined after the interface actions
 
 -- Every reconcile re-arms the speedtest timers, so scope or interval changes
 -- and early wake-ups cannot leave a cached result untimed.
@@ -785,6 +786,7 @@ local function handle_apply_done(state, ev)
 	local ok_pub, pub_err = publish_snapshot(state)
 	if ok_pub ~= true then return nil, pub_err end
 	if apply_ok then
+		reconcile_gsm_member_interfaces(state)
 		local ok, err = reconcile_speedtests(state, 'apply_done')
 		mark_domain_dirty(state, 'wan_runtime')
 		publish_snapshot(state)
@@ -837,11 +839,21 @@ end
 
 local INTERFACE_RESTART_RETRY_S = 10
 
--- A pending restart still applies only while the role is connected and the
--- current config still realises the interface as that role's WAN member.
-local function interface_restart_applicable(state, iface, role)
+-- A cellular WAN member interface is written with autostart off, so netifd runs
+-- no DHCP on the modem's port by itself: until the modem has a data connection
+-- that DHCP can't succeed, and some modems stall their transmit queue on it
+-- (NETDEV WATCHDOG). net starts the interface when its uplink connects and stops
+-- it when the uplink goes. The actions:
+--   up       start it; nothing happens if it is already up
+--   down     stop it
+--   restart  ifup: down then up, so DHCP replaces a lease left from before
+-- A pending action still applies only while the uplink is in the state it was
+-- for (connected for up and restart, not connected for down) and the current
+-- config still realises the interface as that role's WAN member.
+local function interface_restart_applicable(state, iface, role, action)
 	local rec = (realised_sources(state).gsm_uplinks or {})[role]
-	if type(rec) ~= 'table' or rec.connected ~= true or not state.base_intent then return false end
+	if type(rec) ~= 'table' or not state.base_intent then return false end
+	if (rec.connected == true) == (action == 'down') then return false end
 	for _, member_iface in ipairs(intent_realiser.gsm_member_interfaces(state.base_intent, realised_sources(state), role)) do
 		if member_iface == iface then return true end
 	end
@@ -864,12 +876,23 @@ local function schedule_interface_restart_retry(state, iface, role, restart_id)
 	end
 end
 
--- One pending restart per interface; a newer attempt supersedes older results.
-local function start_interface_restart(state, iface, role)
+-- One action per interface at a time, through to its completion: HAL takes
+-- restart and up/down through separate endpoints, so two in flight could reach
+-- netifd in either order, and a down could land after the restart that followed
+-- it. An action asked for meanwhile waits, and a newer one replaces it. A newer
+-- action also replaces one waiting to retry; that retry's result is ignored.
+local function start_interface_restart(state, iface, role, action)
+	action = action or 'restart'
+	state.interface_restarts = state.interface_restarts or {}
+	local current = state.interface_restarts[iface]
+	if current and current.in_flight then
+		current.queued = { role = role, action = action }
+		return
+	end
 	local restart_id = (state.next_interface_restart_id or 0) + 1
 	state.next_interface_restart_id = restart_id
-	state.interface_restarts = state.interface_restarts or {}
-	state.interface_restarts[iface] = { role = role, restart_id = restart_id }
+	local record = { role = role, restart_id = restart_id, action = action, in_flight = true }
+	state.interface_restarts[iface] = record
 	local handle, err = wan_runtime.start_interface_restart {
 		lifetime_scope = state.scope,
 		reaper_scope = state.scope,
@@ -880,19 +903,35 @@ local function start_interface_restart(state, iface, role)
 		interface = iface,
 		role = role,
 		restart_id = restart_id,
+		action = action,
 	}
 	if not handle then
-		obs_log(state.svc, 'warn', { what = 'interface_restart_not_started', role = role, interface = iface, err = tostring(err) })
+		record.in_flight = false
+		obs_log(state.svc, 'warn', { what = 'interface_' .. action .. '_not_started', role = role, interface = iface, err = tostring(err) })
 		schedule_interface_restart_retry(state, iface, role, restart_id)
 	end
 end
 
--- A modem reconnect can bring a new IP while the DHCP interface on the wwan
--- device stays up with the old lease; restart the interface so it picks up the new one.
-local function restart_gsm_member_interfaces(state, role)
+local function restart_gsm_member_interfaces(state, role, action, opts)
 	if not state.base_intent or not state.hal or not state.scope or not state.done_tx then return end
 	for _, iface in ipairs(intent_realiser.gsm_member_interfaces(state.base_intent, realised_sources(state), role)) do
-		start_interface_restart(state, iface, role)
+		local pending = state.interface_restarts and state.interface_restarts[iface] or nil
+		local restart_pending = pending ~= nil
+			and (pending.action == 'restart' or (pending.queued ~= nil and pending.queued.action == 'restart'))
+		if not (opts and opts.keep_restart and restart_pending) then
+			start_interface_restart(state, iface, role, action)
+		end
+	end
+end
+
+-- An apply can create a member interface, which netifd then leaves down. Bring
+-- each member to its uplink's state again; up and down change nothing if it is
+-- already there. A pending restart is left to run, and starts the interface too.
+function reconcile_gsm_member_interfaces(state)
+	for _, role in ipairs(sorted_keys(realised_sources(state).gsm_uplinks or {})) do
+		local rec = realised_sources(state).gsm_uplinks[role]
+		local action = type(rec) == 'table' and rec.connected == true and 'up' or 'down'
+		restart_gsm_member_interfaces(state, role, action, { keep_restart = true })
 	end
 end
 
@@ -926,6 +965,17 @@ local function handle_gsm_uplink_changed(state, ev)
 	local reconnected = (state.gsm_uplink_seen_connected[role] == true or not state.started_with_box)
 		and prev ~= nil and prev.connected ~= true and payload.connected == true
 	if payload.connected == true then state.gsm_uplink_seen_connected[role] = true end
+	-- Otherwise a connect only starts the interface, which netifd left down: one
+	-- ifup event, with no ifdown to race mwan3's handlers. A first report that
+	-- isn't connected stops it, in case an earlier net started it.
+	local interface_action = nil
+	if reconnected then
+		interface_action = 'restart'
+	elseif payload.connected == true and (prev == nil or prev.connected ~= true) then
+		interface_action = 'up'
+	elseif payload.connected ~= true and (prev == nil or prev.connected == true) then
+		interface_action = 'down'
+	end
 	state.model:update(function (s)
 		s.sources = s.sources or { gsm_uplinks = {} }
 		s.sources.gsm_uplinks = s.sources.gsm_uplinks or {}
@@ -986,9 +1036,10 @@ local function handle_gsm_uplink_changed(state, ev)
 			if structural_ok == true then structural_ok, structural_err = reconcile_apply_admission(state, 'gsm_uplink_binding_changed') end
 		end
 	end
-	-- Restart even when a structural apply was started: it may be superseded, or
-	-- leave the interface config unchanged so that `network reload` keeps the old lease.
-	if reconnected then restart_gsm_member_interfaces(state, role) end
+	-- Act even when a structural apply was started: it may be superseded, or
+	-- leave the interface config unchanged so that `network reload` keeps the old
+	-- lease. If the apply creates the interface, its completion starts it again.
+	if interface_action then restart_gsm_member_interfaces(state, role, interface_action) end
 	local ok, err = reconcile_speedtests_if_ready(state, 'gsm_uplink_changed')
 	mark_domain_dirty(state, 'wan_runtime')
 	local pub_ok, pub_err = publish_snapshot(state)
@@ -1290,16 +1341,21 @@ local function handle_live_weights_done(state, ev)
 end
 
 local function handle_interface_restart_done(state, ev)
-	if not pending_interface_restart(state, ev) then return true, nil end
+	local pending = pending_interface_restart(state, ev)
+	if not pending then return true, nil end
+	pending.in_flight = false
+	local queued = pending.queued
+	pending.queued = nil
+	local action = pending.action or 'restart'
 	local result = ev and ev.result and (ev.result.result or ev.result) or {}
 	local ok = result.ok == true
 	local err = not ok and tostring(result.err or ev.primary or ev.status or 'unknown') or nil
-	-- Keep retrying (e.g. after a HAL dispatch timeout behind a long apply) while the restart still applies.
-	local retry = not ok and interface_restart_applicable(state, ev.interface, ev.role)
+	-- Keep retrying (e.g. after a HAL dispatch timeout behind a long apply) while the action still applies.
+	local retry = not ok and queued == nil and interface_restart_applicable(state, ev.interface, ev.role, action)
 	obs_log(state.svc, ok and 'info' or 'warn', {
-		what = 'interface_restart_done',
-		summary = string.format('cellular uplink %s interface %s restart %s%s',
-			tostring(ev.role), tostring(ev.interface), ok and 'ok' or ('failed: ' .. err),
+		what = 'interface_' .. action .. '_done',
+		summary = string.format('cellular uplink %s interface %s %s %s%s',
+			tostring(ev.role), tostring(ev.interface), action, ok and 'ok' or ('failed: ' .. err),
 			retry and string.format(' (retry in %ss)', tostring(state.interface_restart_retry_s or INTERFACE_RESTART_RETRY_S)) or ''),
 		role = ev.role,
 		interface = ev.interface,
@@ -1310,17 +1366,21 @@ local function handle_interface_restart_done(state, ev)
 		schedule_interface_restart_retry(state, ev.interface, ev.role, ev.restart_id)
 	else
 		state.interface_restarts[ev.interface] = nil
+		if queued and interface_restart_applicable(state, ev.interface, queued.role, queued.action) then
+			start_interface_restart(state, ev.interface, queued.role, queued.action)
+		end
 	end
 	return true, nil
 end
 
 local function handle_interface_restart_retry_due(state, ev)
-	if not pending_interface_restart(state, ev) then return true, nil end
-	if not interface_restart_applicable(state, ev.interface, ev.role) then
+	local pending = pending_interface_restart(state, ev)
+	if not pending then return true, nil end
+	if not interface_restart_applicable(state, ev.interface, ev.role, pending.action) then
 		state.interface_restarts[ev.interface] = nil
 		return true, nil
 	end
-	start_interface_restart(state, ev.interface, ev.role)
+	start_interface_restart(state, ev.interface, ev.role, pending.action)
 	return true, nil
 end
 

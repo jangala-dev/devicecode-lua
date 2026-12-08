@@ -78,6 +78,10 @@ function M.realise(base_intent, sources, opts)
 						kind = 'direct',
 						role = 'wan',
 						enabled = true,
+						-- net starts it once the modem has a data connection: before
+						-- that, DHCP on the modem's port can't succeed, and some
+						-- modems stall their transmit queue on it.
+						autostart = false,
 						endpoint = { ifname = ifname },
 						addressing = { ipv4 = { mode = 'dhcp', peerdns = false, metric = route_metric } },
 						firewall = { zone = 'wan' },

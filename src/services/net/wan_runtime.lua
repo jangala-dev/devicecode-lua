@@ -119,8 +119,14 @@ function M.start_live_weights(spec)
 	}
 end
 
+-- spec.action: 'restart' (the default) takes the interface down and up, so its
+-- DHCP client starts a new lease; 'up' and 'down' only start or stop it.
 function M.start_interface_restart(spec)
 	if type(spec) ~= 'table' then return nil, 'interface restart spec required' end
+	local action = spec.action or 'restart'
+	if action ~= 'restart' and action ~= 'up' and action ~= 'down' then
+		return nil, 'interface action must be restart, up or down'
+	end
 	local lifetime_scope = spec.lifetime_scope
 	local hal = spec.hal
 	local done_tx = spec.done_tx
@@ -130,6 +136,7 @@ function M.start_interface_restart(spec)
 	if type(spec.interface) ~= 'string' or spec.interface == '' then return nil, 'interface required' end
 
 	local request = { interface = spec.interface }
+	if action ~= 'restart' then request.state = action end
 
 	return scoped_work.start {
 		lifetime_scope = lifetime_scope,
@@ -141,12 +148,16 @@ function M.start_interface_restart(spec)
 			interface = spec.interface,
 			role = spec.role,
 			restart_id = spec.restart_id,
+			action = action,
 		},
 		run = function ()
 			-- No default timeout: network-config requests run one at a time, so this
 			-- may wait behind an apply of any length before it starts.
+			local call = action == 'restart'
+				and hal:restart_interface_op(request, { timeout = false })
+				or hal:set_interface_state_op(request, { timeout = false })
 			local result = fibers.perform(with_timeout(
-				hal:restart_interface_op(request, { timeout = false }),
+				call,
 				spec.timeout_s,
 				'net_interface_restart'
 			))

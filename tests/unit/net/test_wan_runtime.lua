@@ -289,6 +289,43 @@ function tests.test_interface_restart_reports_identity_and_passes_no_bus_timeout
 	end)
 end
 
+function tests.test_interface_up_and_down_use_set_interface_state()
+	runfibers.run_auto(function(scope)
+		local done_tx, done_rx = mailbox.new(8, { full = 'reject_newest' })
+		local seen = {}
+		local hal = {
+			restart_interface_op = function () error('up and down must not restart the interface') end,
+			set_interface_state_op = function (_, request, opts)
+				seen[#seen + 1] = { request = request, opts = opts }
+				return op.always({ ok = true, backend = 'test', interface = request.interface })
+			end,
+		}
+		for _, action in ipairs({ 'up', 'down' }) do
+			local handle, err = wan_runtime.start_interface_restart({
+				lifetime_scope = scope,
+				done_tx = done_tx,
+				hal = hal,
+				interface = 'modem_primary',
+				role = 'primary',
+				action = action,
+			})
+			ok(handle, err)
+			local ev = fibers.perform(done_rx:recv_op())
+			eq(ev.kind, 'net_interface_restart_done')
+			eq(ev.action, action)
+			eq(ev.result.ok, true)
+			eq(seen[#seen].request.state, action)
+			eq(seen[#seen].request.interface, 'modem_primary')
+			ok(seen[#seen].opts and seen[#seen].opts.timeout == false, 'HAL bus call should not receive hidden positive timeout')
+		end
+		local handle, err = wan_runtime.start_interface_restart({
+			lifetime_scope = scope, done_tx = done_tx, hal = hal, interface = 'modem_primary', action = 'reset',
+		})
+		eq(handle, nil)
+		ok(err and err:find('restart, up or down', 1, true), 'unknown action rejected')
+	end)
+end
+
 local function check_running_speedtest_observations(missing_observation)
 	runfibers.run_auto(function(scope)
 		local done_tx = mailbox.new(8, { full = 'reject_newest' })
