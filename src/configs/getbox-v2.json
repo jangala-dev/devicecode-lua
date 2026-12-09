@@ -37,15 +37,13 @@
               "fast": {
                 "interval_s": 5,
                 "groups": [
-                  "panel",
-                  "counters"
+                  "panel"
                 ]
               },
               "medium": {
                 "interval_s": 30,
                 "groups": [
-                  "vlan",
-                  "lldp"
+                  "vlan"
                 ]
               }
             }
@@ -858,17 +856,6 @@
           "template": "any_change"
         },
         "hw_id": {
-          "template": "any_change"
-        },
-        "wired_counter": {
-          "protocol": "http",
-          "process": [
-            {
-              "type": "DeltaValue"
-            }
-          ]
-        },
-        "wired_state": {
           "template": "any_change"
         }
       }

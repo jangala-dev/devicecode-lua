@@ -1995,17 +1995,6 @@
         },
         "hw_id": {
           "template": "any_change"
-        },
-        "wired_counter": {
-          "protocol": "http",
-          "process": [
-            {
-              "type": "DeltaValue"
-            }
-          ]
-        },
-        "wired_state": {
-          "template": "any_change"
         }
       }
     }

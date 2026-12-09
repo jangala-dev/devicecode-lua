@@ -8,7 +8,7 @@ local contract = require 'services.hal.backends.wired.contract'
 local safe = require 'coxpcall'
 local M = {}
 local Provider = {}; Provider.__index = Provider
-local GROUPS = { panel = true, counters = true, vlan = true, lldp = true }
+local GROUPS = { panel = true, vlan = true }
 
 function M.new(config, opts)
 	opts = opts or {}
@@ -33,7 +33,7 @@ function M.new(config, opts)
 	if type(timeout) ~= 'number' or timeout <= 0 or timeout > 30 then return nil, 'invalid DSA timeout' end
 	return setmetatable({ id = opts.provider_id, bridge = config.bridge, ports = tablex.deep_copy(config.ports),
 		opts = { timeout_s = timeout, run_command = opts.run_command },
-		cache = { surfaces = {}, counters = {}, topology = {} }, errors = {}, closed = false,
+		cache = { surfaces = {} }, errors = {}, closed = false,
 	}, Provider)
 end
 
@@ -77,21 +77,6 @@ function Provider:panel()
 	group_error(self, 'panel', #failures > 0 and table.concat(failures, ',') or nil)
 end
 
-function Provider:counters()
-	local counters, failures = {}, {}
-	for _, port in ipairs(self.ports) do
-		local text, err = self:read({ 'ethtool', '-S', port })
-		local rec, perr
-		if text then rec, perr = parse.counters(text, port == 'eth1') end
-		if rec then
-			rec.sampled_at = fibers.now()
-			counters[port] = rec
-		else failures[#failures + 1] = port .. ':' .. tostring(err or perr) end
-	end
-	self.cache.counters = counters
-	group_error(self, 'counters', #failures > 0 and table.concat(failures, ',') or nil)
-end
-
 function Provider:vlan()
 	local text, err = self:read({ 'bridge', '-j', 'vlan', 'show' })
 	local rows, perr
@@ -120,26 +105,6 @@ function Provider:vlan()
 		and (err or perr or lerr or plerr or 'switch_vlan_state_unavailable') or nil)
 end
 
-function Provider:lldp()
-	local text, err = self:read({ 'lldpcli', '-f', 'json', 'show', 'neighbors' })
-	local doc = text and cjson.decode(text)
-	local interfaces = type(doc) == 'table' and type(doc.lldp) == 'table' and doc.lldp.interface
-	local neighbors = {}
-	if type(interfaces) == 'table' then
-		local allowed = {}; for _, port in ipairs(self.ports) do allowed[port] = true end
-		for key, value in pairs(interfaces) do
-			if type(key) == 'string' and allowed[key] then neighbors[key] = value
-			elseif type(value) == 'table' then
-				for port, rec in pairs(value) do if allowed[port] then neighbors[port] = rec end end
-			end
-		end
-	end
-	-- lldpd may omit interface entirely when it has no neighbours.
-	local valid = type(doc) == 'table' and type(doc.lldp) == 'table'
-	self.cache.topology = { lldp_neighbor = neighbors, sampled_at = fibers.now() }
-	group_error(self, 'lldp', not valid and (err or 'invalid_lldp_json') or nil)
-end
-
 function Provider:observe_groups_op(req)
 	return fibers.run_scope_op(function()
 		if self.closed then return { ok = false, err = 'provider_closed' } end
@@ -148,26 +113,22 @@ function Provider:observe_groups_op(req)
 			if not GROUPS[group] then return { ok = false, err = 'unknown DSA group:' .. tostring(group) } end
 			wanted[group] = true
 		end
-		for _, group in ipairs({ 'panel', 'counters', 'vlan', 'lldp' }) do
+		for _, group in ipairs({ 'panel', 'vlan' }) do
 			if wanted[group] then
 				local ran, err = safe.pcall(self[group], self)
 				if not ran then
 					group_error(self, group, err)
-					if group == 'counters' then self.cache.counters = {}
-					elseif group == 'lldp' then self.cache.topology = { lldp_neighbor = {} }
-					else
-						for _, port in ipairs(self.ports) do
-							local s = surface(self, port)
-							s[group == 'panel' and 'link' or 'attachment'] = {}
-							if group == 'panel' then s.availability = { state = 'unavailable', reason = tostring(err) } end
-						end
+					for _, port in ipairs(self.ports) do
+						local s = surface(self, port)
+						s[group == 'panel' and 'link' or 'attachment'] = {}
+						if group == 'panel' then s.availability = { state = 'unavailable', reason = tostring(err) } end
 					end
 				end
 			end
 		end
 		local result = tablex.deep_copy(self.cache)
 		result.ok, result.provider_id = true, self.id
-		result.replace_fields = { surfaces = true, counters = true, topology = true }
+		result.replace_fields = { surfaces = true }
 		result.status = { available = true, state = next(self.errors) and 'degraded' or 'available',
 			driver = 'openwrt_dsa', mode = 'read_only', sampled_at = fibers.now(), errors = tablex.deep_copy(self.errors) }
 		return result
@@ -178,7 +139,7 @@ function Provider:observe_groups_op(req)
 end
 
 function Provider:snapshot_op(_req)
-	return self:observe_groups_op({ groups = { 'panel', 'counters', 'vlan', 'lldp' } })
+	return self:observe_groups_op({ groups = { 'panel', 'vlan' } })
 end
 function Provider:watch_op(req) return self:snapshot_op(req) end
 function Provider:apply_attachments_op() return require('fibers.op').always(contract.read_only('apply_attachments')) end
