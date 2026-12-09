@@ -206,4 +206,27 @@ function T.bigbox_configs_send_pi_power_flags()
 	end
 end
 
+-- Every target with its own Wi-Fi radios sends the Wi-Fi service's metrics: client
+-- counts, session start and end, client hostname and signal, and radio channel,
+-- noise and power. Without a pipeline the metrics service drops them (getbox-v2
+-- sent none). bigbox-ss has no radios of its own: its clients use a UniFi AP.
+function T.wifi_configs_send_wifi_metrics()
+	local cjson = require 'cjson.safe'
+	for _, target in ipairs({ 'bigbox-v1-cm', 'bigbox-v1-cm-2', 'getbox-v2' }) do
+		local path = 'src/configs/' .. target .. '.json'
+		local f = io.open(path, 'rb') or io.open('../' .. path, 'rb')
+		assert(f, 'unable to read ' .. path)
+		local doc = assert(cjson.decode(f:read('*a')), target .. ' must decode')
+		f:close()
+
+		local ok, _, err = conf.validate_config(doc.metrics)
+		assert(ok == true, target .. ' metrics config invalid: ' .. tostring(err))
+		local pipelines = conf.apply_config(doc.metrics)
+		for _, key in ipairs({ 'num_sta', 'session_start', 'session_end', 'hostname',
+			'signal', 'channel', 'noise', 'power' }) do
+			assert(pipelines[key], target .. ' should have a ' .. key .. ' pipeline')
+		end
+	end
+end
+
 return T
