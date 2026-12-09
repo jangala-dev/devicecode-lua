@@ -332,9 +332,10 @@ function tests.test_gsm_reconnect_restarts_member_interface()
 end
 
 -- A modem reset drops the uplink record, then the modem reports again, first
--- without its port. Coming back on the same port must not rewrite the network
--- config; coming back on another port rewrites it once.
-function tests.test_gsm_modem_reset_on_same_port_does_not_reapply()
+-- without its port. Returns the HAL applies made while the modem came back on
+-- the same port, then on another port.
+local function applies_across_modem_resets(member_shaping)
+	local same_port, other_port
 	run_virtual_fibers.run_auto(function (scope)
 		local b = busmod.new()
 		local conn = b:connect()
@@ -348,7 +349,11 @@ function tests.test_gsm_modem_reset_on_same_port_does_not_reapply()
 		local c = cfg()
 		c.wan = {
 			members = {
-				modem_primary = { interface = 'modem_primary', source = { kind = 'gsm-uplink', id = 'primary' } },
+				modem_primary = {
+					interface = 'modem_primary',
+					source = { kind = 'gsm-uplink', id = 'primary' },
+					shaping = member_shaping,
+				},
 			},
 		}
 		local function uplink(connected, ifname)
@@ -382,17 +387,32 @@ function tests.test_gsm_modem_reset_on_same_port_does_not_reapply()
 		uplink(false, 'wwan0')
 		uplink(true, 'wwan0')
 		settle()
-		eq(#calls, applies, 'no apply when the modem comes back on the same port')
+		same_port = #calls - applies
+		eq(calls[#calls].intent.interfaces.modem_primary.endpoint.ifname, 'wwan0')
 
+		applies = #calls
 		conn:unretain(topics.gsm_uplink('primary'))
 		uplink(true, 'wwan1')
 		settle()
-		eq(#calls, applies + 1, 'one apply when the modem comes back on another port')
+		other_port = #calls - applies
 		eq(calls[#calls].intent.interfaces.modem_primary.endpoint.ifname, 'wwan1')
 
 		child:cancel('test complete')
 		fibers.perform(child:join_op())
 	end)
+	return same_port, other_port
+end
+
+function tests.test_gsm_modem_reset_on_same_port_does_not_reapply()
+	local same_port, other_port = applies_across_modem_resets(nil)
+	eq(same_port, 0, 'no apply when the modem comes back on the same port')
+	eq(other_port, 1, 'one apply when the modem comes back on another port')
+end
+
+-- A shaped member's qdiscs go with the device, so its return must re-apply.
+function tests.test_gsm_modem_reset_reapplies_a_shaped_member()
+	local same_port = applies_across_modem_resets({ upload = { limit = '5mbit' } })
+	ok(same_port >= 1, 'apply expected when a shaped member comes back: ' .. tostring(same_port))
 end
 
 -- net starts with the uplink disconnected, then the modem connects. Returns
