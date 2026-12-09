@@ -409,6 +409,66 @@ function tests.test_gsm_modem_reset_on_same_port_does_not_reapply()
 	eq(other_port, 1, 'one apply when the modem comes back on another port')
 end
 
+-- Both modems drop out, the secondary comes back on the primary's old port, and
+-- the primary reports before it knows its port: it must not be bound to the
+-- secondary's port.
+function tests.test_gsm_last_port_is_dropped_when_another_modem_takes_it()
+	run_virtual_fibers.run_auto(function (scope)
+		local b = busmod.new()
+		local conn = b:connect()
+		local reader = b:connect()
+		local calls = {}
+		local hal = success_hal(calls)
+		hal.restart_interface_op = function (_, req)
+			return op.always({ ok = true, backend = 'test', interface = req.interface })
+		end
+
+		local c = cfg()
+		c.wan = {
+			members = {
+				modem_primary = { interface = 'modem_primary', source = { kind = 'gsm-uplink', id = 'primary' } },
+				modem_secondary = { interface = 'modem_secondary', source = { kind = 'gsm-uplink', id = 'secondary' } },
+			},
+		}
+		local function uplink(role, connected, ifname)
+			conn:retain(topics.gsm_uplink(role),
+				{ connected = connected, available = connected, linux = { ifname = ifname } })
+		end
+		local function settle() fibers.perform(sleep.sleep_op(0.3)) end
+
+		uplink('primary', true, 'wwan0')
+		uplink('secondary', true, 'wwan1')
+		retain_network_config_status(conn, 'available')
+		local child = start_service(scope, conn, { conn = conn, config = c, rev = 35, hal = hal, observe = false })
+
+		local view = reader:retained_view(topics.summary())
+		probe.wait_versioned_until('net running summary with both modem members',
+			function () return view:version() end,
+			function (seen) return view:changed_op(seen) end,
+			function ()
+				local msg = view:get(topics.summary())
+				return msg and msg.payload and msg.payload.state == 'running' and msg.payload or nil
+			end,
+			{ timeout = 0.5 })
+		view:close()
+		settle()
+
+		conn:unretain(topics.gsm_uplink('primary'))
+		conn:unretain(topics.gsm_uplink('secondary'))
+		settle()
+		uplink('secondary', true, 'wwan0')
+		uplink('primary', true, nil)
+		settle()
+
+		local ifaces = calls[#calls].intent.interfaces
+		eq(ifaces.modem_secondary.endpoint.ifname, 'wwan0')
+		eq(ifaces.modem_primary, nil, 'primary must not be realised on the secondary port')
+
+		child:cancel('test complete')
+		fibers.perform(child:join_op())
+	end)
+end
+
 -- A shaped member's qdiscs go with the device, so its return must re-apply.
 function tests.test_gsm_modem_reset_reapplies_a_shaped_member()
 	local same_port = applies_across_modem_resets({ upload = { limit = '5mbit' } })

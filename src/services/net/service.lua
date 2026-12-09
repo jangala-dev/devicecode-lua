@@ -996,6 +996,10 @@ local function handle_gsm_uplink_changed(state, ev)
 	local bound_ifname = type(payload.linux) == 'table' and payload.linux.ifname or nil
 	if type(bound_ifname) == 'string' and bound_ifname ~= '' then
 		state.gsm_bound_ifnames = state.gsm_bound_ifnames or {}
+		-- A port now used by this role is no longer another role's last port.
+		for other, other_ifname in pairs(state.gsm_bound_ifnames) do
+			if other ~= role and other_ifname == bound_ifname then state.gsm_bound_ifnames[other] = nil end
+		end
 		state.gsm_bound_ifnames[role] = bound_ifname
 	end
 	-- Otherwise a connect only starts the interface, which netifd left down: one
