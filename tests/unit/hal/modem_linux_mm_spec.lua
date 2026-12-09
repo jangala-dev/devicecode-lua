@@ -331,4 +331,58 @@ function tests.test_linux_mm_signal_parser_reports_empty_success_without_valid_s
 	eq(err, '')
 end
 
+-- read_identity with mmcli stubbed: firmware_reply is the --firmware-status result.
+local function identity_with_firmware_status(firmware_reply)
+	local Backend = linux_mm._test.ModemBackend
+	local modem_json = assert(json.encode({ modem = {
+		['3gpp'] = { imei = '000000000000001' },
+		generic = {
+			['equipment-identifier'] = '000000000000001',
+			device = '/sys/devices/demo',
+			ports = { 'cdc-wdm0 (qmi)', 'ttyUSB2 (at)', 'wwan0 (net)' },
+			drivers = { 'qmi_wwan', 'option' },
+			plugin = 'quectel',
+			model = 'EM12-G',
+			revision = 'TESTREV01A01M4G',
+		},
+	} }))
+	local saved = exec.command
+	local identity, err
+	local success, run_err = safe.pcall(function()
+		exec.command = function(args)
+			local is_firmware = args[#args] == '--firmware-status'
+			return { combined_output_op = function()
+				if not is_firmware then return op.always(modem_json, 'exited', 0) end
+				return op.always(firmware_reply.output, 'exited', firmware_reply.code)
+			end }
+		end
+		runfibers.run(function()
+			local backend = setmetatable({ identity = { address = '1' } }, Backend)
+			identity, err = backend:read_identity()
+		end)
+	end)
+	exec.command = saved
+	assert(success, run_err)
+	assert(identity, err)
+	return identity
+end
+
+function tests.test_linux_mm_identity_falls_back_to_revision_when_firmware_status_unsupported()
+	local identity = identity_with_firmware_status({
+		output = 'error: firmware status unsupported\n', code = 1 })
+	eq(identity.firmware, 'TESTREV01A01M4G')
+end
+
+function tests.test_linux_mm_identity_prefers_firmware_status_version()
+	local identity = identity_with_firmware_status({
+		output = '  ------------------------\n  Firmware | version: TESTREV01A01M4G_01.200.01.200\n', code = 0 })
+	eq(identity.firmware, 'TESTREV01A01M4G_01.200.01.200')
+end
+
+function tests.test_linux_mm_identity_leaves_firmware_unset_on_other_firmware_status_errors()
+	local identity = identity_with_firmware_status({
+		output = 'error: couldn\'t find modem\n', code = 1 })
+	eq(identity.firmware, nil)
+end
+
 return tests
