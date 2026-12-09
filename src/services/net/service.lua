@@ -439,6 +439,14 @@ local function carry_forward_wan_runtime(previous, intent, generation)
 			end
 		end
 	end
+	-- A disabled or removed uplink keeps only when it was last tested, so
+	-- re-enabling it cannot bypass the minimum interval between tests.
+	for uplink_id, rec in pairs(previous.speedtests or {}) do
+		if out.speedtests[uplink_id] == nil and type(rec) == 'table' and tonumber(rec.started_at) then
+			out.speedtests[uplink_id] = { uplink_id = uplink_id, state = 'skipped', ok = false,
+				started_at = rec.started_at, last_skip_reason = 'member_disabled' }
+		end
+	end
 	out.last_weight_apply = model_mod.deep_copy(previous.last_weight_apply)
 	-- Keep the active-scope acknowledgement so a failover during an apply is still re-tested.
 	local acked = previous.active_speedtest
