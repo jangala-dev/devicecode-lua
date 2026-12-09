@@ -14,6 +14,7 @@ local registry_mod = require 'services.http.registry'
 local operations = require 'services.http.operations'
 local operation_owner = require 'services.http.operation_owner'
 local queue = require 'devicecode.support.queue'
+local fifo = require 'fibers.utils.fifo'
 local config_watch = require 'devicecode.support.config_watch'
 local config_mod = require 'services.http.config'
 local service_events = require 'devicecode.support.service_events'
@@ -373,23 +374,17 @@ end
 -- the overflow is non-empty every new event joins it too, so the queue only ever
 -- holds events older than the overflow's and the coordinator sees them in order.
 function HttpService:_overflow_event(ev)
-	local overflow = self._overflow
 	local max = tonumber(self._opts and self._opts.max_event_overflow) or DEFAULT_MAX_EVENT_OVERFLOW
-	if overflow.tail - overflow.head + 1 >= max then return false end
-	overflow.tail = overflow.tail + 1
-	overflow[overflow.tail] = ev
+	if self._overflow:length() >= max then return false end
+	self._overflow:push(ev)
 	return true
 end
 
 function HttpService:_next_event()
-	local overflow = self._overflow
-	if overflow.head <= overflow.tail then
+	if not self._overflow:empty() then
 		local ev = queue.try_recv_now(self._event_rx)
 		if ev ~= nil then return ev end
-		ev = overflow[overflow.head]
-		overflow[overflow.head] = nil
-		overflow.head = overflow.head + 1
-		return ev
+		return self._overflow:pop()
 	end
 	return perform(self._event_rx:recv_op())
 end
@@ -398,12 +393,13 @@ function HttpService:_submit_event(ev, label, opts)
 	opts = opts or {}
 	if not ev or not ev.kind then return nil, 'invalid_event' end
 	local err
-	if self._closed or self._overflow.head > self._overflow.tail then
+	if self._overflow:empty() then
 		local ok
 		ok, err = try_admit_event_now(self._event_tx, ev, label or 'http_event_report_failed')
 		if ok == true then return true end
 	end
-	if not self._closed and (err == nil or tostring(err):match(': full$')) then
+	-- Join a non-empty overflow even once closing, so nothing overtakes it.
+	if err == nil or (not self._closed and tostring(err):match(': full$')) then
 		if self:_overflow_event(ev) then return true end
 		err = (label or 'http_event_report_failed') .. ': overflow_full'
 	end
@@ -1013,7 +1009,7 @@ function M.open_handle(conn, opts)
 		_closed = false,
 		_events = {},
 		_event_seq = 0,
-		_overflow = { head = 1, tail = 0 },
+		_overflow = fifo.new(),
 		_owned_requests = {},
 		_obs = {
 			last_status_key = nil,
