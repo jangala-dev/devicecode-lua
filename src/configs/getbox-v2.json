@@ -429,7 +429,7 @@
         "load_balancing": {
           "policy": "balanced",
           "speedtests": {
-            "enabled": false,
+            "enabled": true,
             "scope": "all",
             "live_weights": false,
             "interval_s": 21600,

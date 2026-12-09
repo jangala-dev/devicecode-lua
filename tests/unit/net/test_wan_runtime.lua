@@ -474,6 +474,8 @@ local function active_scope_model(opts)
 			load_balancing = { policy = 'balanced', speedtests = {
 				enabled = true, scope = opts.scope or 'active', interval_s = 21600,
 				failover_retest_min_s = opts.failover_retest_min_s,
+				-- Re-tests here are seconds apart, so the hourly cap is off unless set.
+				min_interval_s = opts.min_interval_s or 0,
 				live_weights = opts.live_weights,
 			} },
 			last_resort = opts.last_resort,
