@@ -3,8 +3,8 @@
 -- Get Box V2 (Zbtlink ZBT-Z8106AX, MT7981) target config. Checks that
 -- src/configs/getbox-v2.json loads through the config service, that every
 -- section passes the validator its service uses, and that NET renders the
--- DSA VLAN layout: Jangala access on lan1, Admin on lan2, AP trunks on
--- lan3/lan4 (native Internal, tagged Admin/Jangala), direct WAN on eth1.
+-- DSA layout: four untagged ports on one Jangala LAN, direct WAN on eth1.
+-- The common switch VLAN is internal; no LAN socket is a tagged trunk.
 -- The CPU conduit and unidentified internal port are never configured.
 
 local fibers = require 'fibers'
@@ -254,6 +254,24 @@ function T.getbox_v2_keeps_secret_placeholders()
 	eq(doc.metrics.data.cloud_url, '$CLOUD_URL')
 end
 
+function T.getbox_v2_has_only_one_jangala_lan_and_a_separate_wan()
+	local doc = load_doc()
+	local segments = doc.net.data.segments
+	eq(segments.adm, nil, 'no Admin LAN')
+	eq(segments.int, nil, 'no Internal LAN')
+	local count = 0
+	for _ in pairs(segments) do count = count + 1 end
+	eq(count, 2, 'only Jangala LAN and wired WAN')
+	eq(segments.jng.addressing.ipv4.cidr, '172.28.1.1/24')
+	eq(segments.jng.firewall.zone, 'lan')
+	for i = 1, 4 do
+		local a = doc.wired.data.surfaces['lan-' .. i].attachment
+		eq(a.mode, 'access')
+		eq(a.segment, 'jng')
+	end
+	eq(doc.net.data.interfaces.wan.endpoint.ifname, 'eth1')
+end
+
 function T.getbox_v2_net_renders_lan_bridge_wired_wan_and_one_modem()
 	local doc = load_doc()
 	local intent = realised_intent(doc)
@@ -268,31 +286,20 @@ function T.getbox_v2_net_renders_lan_bridge_wired_wan_and_one_modem()
 		-- netifd derives br-ports.<VID> children from bridge-vlan sections.
 		eq(find_change(net, { option = 'type', value = '8021q' }), nil, 'no VLAN devices')
 
-		-- Segment bridges consume their switch VLAN devices.
+		-- All four LAN sockets feed the same Jangala bridge, untagged.
 		local jng_br = section_options(net, 'dev_bridge_jng')
 		eq(jng_br.type, 'bridge')
 		eq(jng_br.name, 'br-jng')
 		eq(list_text(jng_br.ports), 'br-ports.32')
-		eq(list_text(section_options(net, 'wired_vlan_32').ports), 'lan1:u*,lan3:t,lan4:t')
-		eq(list_text(section_options(net, 'wired_vlan_8').ports), 'lan2:u*,lan3:t,lan4:t')
-		eq(list_text(section_options(net, 'wired_vlan_100').ports), 'lan3:u*,lan4:u*')
+		eq(list_text(section_options(net, 'wired_vlan_32').ports), 'lan1:u*,lan2:u*,lan3:u*,lan4:u*')
+		for _, section in ipairs({ 'wired_vlan_8', 'wired_vlan_100', 'dev_bridge_adm', 'dev_bridge_int', 'adm', 'int' }) do
+			eq(next(section_options(net, section)), nil, section .. ' must not create another LAN')
+		end
 		local jng = section_options(net, 'jng')
 		eq(jng.device, 'br-jng')
 		eq(jng.proto, 'static')
-		eq(jng.ipaddr, '172.28.32.1')
+		eq(jng.ipaddr, '172.28.1.1')
 		eq(jng.netmask, '255.255.255.0')
-
-		-- adm is an empty bridge: no ports and no Wi-Fi.
-		local adm_br = section_options(net, 'dev_bridge_adm')
-		eq(adm_br.type, 'bridge')
-		eq(adm_br.bridge_empty, '1')
-		eq(list_text(adm_br.ports), 'br-ports.8')
-		eq(list_text(section_options(net, 'dev_bridge_int').ports), 'br-ports.100')
-		local adm = section_options(net, 'adm')
-		eq(adm.device, 'br-adm')
-		eq(adm.ipaddr, '172.28.8.1')
-		eq(adm.netmask, '255.255.255.0')
-		eq(next(section_options(net, 'jan')), nil, 'no jan interface')
 
 		-- WAN: DHCP directly on eth1, upstream DNS ignored.
 		local wan = section_options(net, 'wan')
@@ -320,9 +327,10 @@ function T.getbox_v2_net_renders_lan_bridge_wired_wan_and_one_modem()
 
 		-- Firewall zones carry the right logical interfaces.
 		local fw = plan.plan.raw_changes.firewall
-		eq(sorted_list_text(section_options(fw, 'zone_lan').network), 'adm,int')
-		eq(list_text(section_options(fw, 'zone_lan_rst').network), 'jng')
-		eq(section_options(fw, 'zone_lan_rst').input, 'REJECT')
+		eq(list_text(section_options(fw, 'zone_lan').network), 'jng')
+		eq(section_options(fw, 'zone_lan').input, 'ACCEPT', 'dashboard and SSH on every LAN socket')
+		eq(section_options(fw, 'zone_lan').forward, 'ACCEPT', 'ordinary LAN switching')
+		eq(next(section_options(fw, 'zone_lan_rst')), nil)
 		eq(sorted_list_text(section_options(fw, 'zone_wan').network), sorted_list_text({ 'wan', modem_sec }))
 		eq(section_options(fw, 'zone_wan').masq, 1)
 
@@ -332,22 +340,17 @@ function T.getbox_v2_net_renders_lan_bridge_wired_wan_and_one_modem()
 		eq(jng_dhcp.interface, 'jng')
 		eq(jng_dhcp.start, 10)
 		eq(jng_dhcp.limit, 240)
-		local adm_dhcp = section_options(dhcp, 'dhcp_adm')
-		eq(adm_dhcp.interface, 'adm')
-		eq(next(section_options(dhcp, 'dhcp_jan')), nil, 'no jan DHCP')
+		for _, section in ipairs({ 'dhcp_adm', 'dhcp_int' }) do
+			eq(next(section_options(dhcp, section)), nil, 'DHCP only serves Jangala')
+		end
 		eq(section_options(dhcp, 'dhcp_wan').ignore, '1')
 
-		-- With no int segment, the jng instance must be the router's own
-		-- resolver (it answers on loopback) and carries the ads list; adm
-		-- has no content filtering.
+		-- Jangala is also the router's resolver; existing content filtering stays.
 		local jng_instance = ok(jng_dhcp.instance, 'jng dnsmasq instance')
 		local jng_dns = section_options(dhcp, jng_instance)
-		eq(list_text(jng_dns.notinterface), 'lo', 'Internal handles router DNS')
+		eq(jng_dns.notinterface, nil, 'Jangala must answer router DNS on loopback')
 		ok(list_text(jng_dns.interface):find('jng', 1, true), 'jng dnsmasq instance serves jng')
 		eq(list_text(jng_dns.addnhosts), '/etc/jng/hosts/ads', 'only the ads list ships on Get Box')
-		local adm_instance = ok(adm_dhcp.instance, 'adm dnsmasq instance')
-		ok(adm_instance ~= jng_instance, 'adm has its own dnsmasq instance')
-		eq(section_options(dhcp, adm_instance).addnhosts, nil, 'adm has no content filtering')
 
 		-- Multi-WAN: wired first, then the one modem.
 		local mwan = plan.plan.raw_changes.mwan3
@@ -366,7 +369,7 @@ function T.getbox_v2_net_renders_lan_bridge_wired_wan_and_one_modem()
 		for id in pairs(result.shaping.links) do link_ids[#link_ids + 1] = id end
 		eq(table.concat(link_ids, ','), 'jng', 'only jng is shaped')
 		eq(result.shaping.links.jng.iface, 'br-jng')
-		eq(result.shaping.links.jng.subnet, '172.28.32.1/24')
+		eq(result.shaping.links.jng.subnet, '172.28.1.1/24')
 		local function count(...)
 			local n = 0
 			for _, cmd in ipairs(shaper_cmds) do
@@ -384,8 +387,8 @@ function T.getbox_v2_net_renders_lan_bridge_wired_wan_and_one_modem()
 		eq(count('htb rate 8mbit ceil 8mbit'), 254, 'download: peak rate')
 		eq(count('htb rate 1.5mbit burst 225k ceil 1.5mbit cburst 225k'), 254, 'upload: sustained rate and burst')
 		eq(count('htb rate 6mbit ceil 6mbit'), 254, 'upload: peak rate')
-		eq(count('match ip dst 172.28.32.', '/32 flowid'), 254, 'download: per-host filters')
-		eq(count('match ip src 172.28.32.', '/32 flowid'), 254, 'upload: per-host filters')
+		eq(count('match ip dst 172.28.1.', '/32 flowid'), 254, 'download: per-host filters')
+		eq(count('match ip src 172.28.1.', '/32 flowid'), 254, 'upload: per-host filters')
 		-- Small leaves: each holds one host's flows at up to 8 Mbit, and 508
 		-- of them must fit in V2's RAM (flows 256 took ~16 MB of slab).
 		eq(count('fq_codel limit 1000 flows 32 target 5ms interval 100ms memory_limit 256Kb'), 508,
@@ -416,7 +419,7 @@ function T.getbox_v2_runs_no_speedtests()
 	eq(wan_policy.speedtest_enabled(intent), false)
 end
 
--- NET publishes traffic counters for the main LAN (jng), adm, the wired WAN
+-- NET publishes traffic counters for the main LAN (jng), the wired WAN
 -- and the modem.
 function T.getbox_v2_net_counters_cover_jng()
 	local intent = net_intent(load_doc())
@@ -428,7 +431,7 @@ function T.getbox_v2_net_counters_cover_jng()
 	})
 	local names = {}
 	for i, rec in ipairs(aliases) do names[i] = rec.alias .. '=' .. rec.interface end
-	eq(table.concat(names, ','), 'adm=adm,jng=jng,wan=wan,modem_primary=modem_primary')
+	eq(table.concat(names, ','), 'jng=jng,wan=wan,modem_primary=modem_primary')
 end
 
 -- The local UI is reached at config.getbox.home.
@@ -439,8 +442,8 @@ end
 function T.getbox_v2_dns_uses_the_getbox_domain()
 	local dns = net_intent(load_doc()).dns
 	eq(dns.domain, 'getbox.home')
-	eq(dns.records['config.getbox.home'].address, '172.28.8.1')
-	eq(dns.loopback_segment, 'int')
+	eq(dns.records['config.getbox.home'].address, '172.28.1.1')
+	eq(dns.loopback_segment, 'jng')
 end
 
 function T.getbox_v2_gsm_has_one_primary_modem_on_the_usb3_port()
@@ -529,9 +532,10 @@ function T.getbox_v2_wired_surfaces_bind_to_live_dsa_observations_without_violat
 			local s = probe.wait_retained_payload(reader, wired_topics.surface('lan-' .. i), { timeout = 1.5 })
 			eq(s.availability.state, 'available', 'lan-' .. i)
 			eq(s.source.observed_surface, port)
-			eq(s.attachment.mode, i <= 2 and 'access' or 'trunk')
-			if i <= 2 then eq(s.attachment.segment, i == 1 and 'jng' or 'adm')
-			else eq(s.attachment.native_segment, 'int') end
+			eq(s.attachment.mode, 'access')
+			eq(s.attachment.segment, 'jng')
+			eq(s.observed.attachment.pvid, 32)
+			eq(#s.observed.attachment.tagged_vlans, 0, 'no tagged LAN memberships')
 		end
 		local wan = probe.wait_retained_payload(reader, wired_topics.surface('wan'), { timeout = 1.5 })
 		eq(wan.availability.state, 'available')

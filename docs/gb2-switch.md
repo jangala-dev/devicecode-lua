@@ -6,24 +6,21 @@ switch port. Neither is a configurable external socket.
 
 | Socket | Linux device | Untagged/PVID | Tagged | Policy |
 | --- | --- | --- | --- | --- |
-| Jangala | lan1 | 32 | — | Restricted router access; shaped user traffic |
-| Admin | lan2 | 8 | — | Full router access; existing Admin policy |
-| AP 1 | lan3 | 100 | 8, 32 | Internal native; Admin/User tagged |
-| AP 2 | lan4 | 100 | 8, 32 | Internal native; Admin/User tagged |
-| WAN | eth1 | Separate interface | — | WAN firewall/multi-WAN policy |
+| LAN1–LAN4 | lan1–lan4 | 32 | — | One Jangala LAN; dashboard and SSH access |
+| WAN | eth1 | Separate interface | — | Existing WAN firewall/multi-WAN policy |
 
-This mirrors BigBox v1 GE6, GE5, GE3/4 and GE7 roles respectively. The DSA
-CPU path is implicit; there is no configurable GE8 equivalent, management
-address for a separate switch, default VLAN1, or WAN VLAN4 on `br-ports`.
-Internal and Admin permit administration; Jangala permits DHCP/DNS and WAN
-forwarding while rejecting router administration and forwarding to Admin/Internal.
-Clients on the same VLAN still share Layer 2 connectivity, as on BigBox.
+GetBox v2 follows the legacy GetBox v1 arrangement: four ordinary untagged
+LAN sockets share one Jangala network at `172.28.1.1/24`.
+`config.getbox.home` resolves to that address, and dashboard/SSH access is
+available from every LAN socket. Clients share Layer 2 connectivity.
+There are no separate Admin or Internal LANs and no tagged AP trunks.
 
-The target moves Jangala to `172.28.32.1/24`, Admin to `172.28.8.1/24`, and
-adds Internal `172.28.100.1/24`. `config.getbox.home` resolves to the Admin
-address. Wi-Fi remains on Jangala. GetBox's existing shaping budgets, small
-fq_codel queues, modem configuration and GC setting remain intact.
-These subnet/port-role changes require planned client migration on a safe box.
+VLAN32 is the common internal DSA membership joining the four access ports
+to the CPU/NET path. It does not create another LAN or expose a tagged trunk.
+The CPU path is implicit; there is no separate switch management address or
+WAN VLAN4 on `br-ports`. Wi-Fi stays on Jangala. Existing shaping logic,
+rate/burst settings, small fq_codel queues, modem configuration and GC setting
+are unchanged; the existing shaper consumes the Jangala bridge and subnet.
 
 ## Configuration ownership
 
@@ -32,8 +29,9 @@ Set desired attachments in the existing `wired.data.surfaces` product config:
 ```json
 {
   "lan-1": {"attachment": {"mode": "access", "segment": "jng"}},
-  "lan-2": {"attachment": {"mode": "access", "segment": "adm"}},
-  "lan-3": {"attachment": {"mode": "trunk", "native_segment": "int", "segments": ["adm", "jng"]}}
+  "lan-2": {"attachment": {"mode": "access", "segment": "jng"}},
+  "lan-3": {"attachment": {"mode": "access", "segment": "jng"}},
+  "lan-4": {"attachment": {"mode": "access", "segment": "jng"}}
 }
 ```
 
@@ -41,8 +39,8 @@ The Device assembly binds these semantic surfaces to actual provider ports.
 Wired retains desired `state/wired/layout` independently of observed NET state.
 `net.data.wired.bridge = "br-ports"` opts NET into compiling those bindings
 with realised segment VLAN IDs. If changing the bridge name, update the HAL DSA
-provider bridge name in the same product configuration. Trunks can also carry `required_segments` and
-`user_segments = "all-realised-user-segments"`. VLAN numbers belong to NET;
+provider bridge name in the same product configuration. The generic compiler
+also supports trunks, but the GetBox default uses only access ports. VLAN numbers belong to NET;
 raw `tagged`/`untagged` overrides are rejected. `enabled=false` removes a
 switch port's VLAN memberships; it isolates forwarding without turning off its
 physical PHY. Direct WAN cannot be disabled/rebound through this compiler.
@@ -62,17 +60,18 @@ config device 'dev_wired_switch'
         list ports 'lan3'
         list ports 'lan4'
 
-config bridge-vlan 'wired_vlan_8'
+config bridge-vlan 'wired_vlan_32'
         option device 'br-ports'
-        option vlan '8'
+        option vlan '32'
         option local '1'
+        list ports 'lan1:u*'
         list ports 'lan2:u*'
-        list ports 'lan3:t'
-        list ports 'lan4:t'
+        list ports 'lan3:u*'
+        list ports 'lan4:u*'
 ```
 
-Equivalent sections carry VLAN32 and VLAN100. Segment bridges consume
-`br-ports.32`, `.8`, and `.100`. NET waits for valid physical bindings before
+The Jangala bridge consumes `br-ports.32`; there are no VLAN8/VLAN100 or
+Admin/Internal segment bridges. NET waits for valid physical bindings before
 applying, and invalid updates preserve the active configuration. Reserved
 conduit/internal devices, duplicate ownership and generated device-name
 collisions are excluded. An admitted transaction owns activation and verifies
@@ -149,8 +148,8 @@ TEST_FILTER=wired_rich_switch make test
 ```
 
 The local OpenWrt 24.10.4 x86_64 VM test uses veth ports, raw Ethernet probes, VLAN child
-sockets and the actual generated UCI device plan. It checks access/native/tagged delivery,
-VLAN isolation, rejected nonmember tags, reassigning a port, removing old
+sockets and the actual generated UCI device plan. It checks untagged connectivity among all four LANs,
+rejected nonmember tags, a test-only reassignment segment, removing old
 membership, disabling a port, and keeping WAN outside the switch bridge.
 It restores VM configuration on exit. The helper connects only to localhost
 and refuses a non-QEMU guest. After provisioning the VM with `kmod-veth`,
@@ -168,7 +167,7 @@ authorize deployment.
 
 On a recoverable bench device later, manually install a candidate image,
 confirm console/recovery access and socket labels, and exercise DHCP/DNS,
-WAN failover, restricted user administration and shaping. Check ASIC counter
+WAN failover, dashboard/SSH access from every LAN and the existing shaping. Check ASIC counter
 increments with traffic between two front ports, speed/duplex after unplug/
 replug, LLDP neighbor expiry, idempotent reapply and restart persistence.
 Exercise rollback only on that bench with recovery access. A read-only helper
@@ -208,6 +207,10 @@ RTL8380 HTTP/PoE path and new scalar exports under real polling failures.
   this is not represented as a Claude approval.
 
 ## Supervised bench validation
+
+The sessions below used the earlier BigBox-style port roles. The later
+single-Jangala requirements supersede that product layout; these historical
+physical results do not validate the revised layout.
 
 On 2026-12-07, the wired-only candidate was exercised on a physically supervised
 GetBox v2. Reported client results matched the intended roles: LAN1 obtained
@@ -250,3 +253,21 @@ watchdog, preserving the original runtime and saved host network profiles.
 They do not validate a complete firmware image, reboot persistence, tagged AP
 client forwarding on the physical switch, ASIC counter increments for traffic
 switched between front ports, or the BigBox v1 hardware path.
+
+## Revised single-LAN validation
+
+The confirmed requirements replace the earlier port roles with one Jangala
+LAN on all four sockets, including dashboard and SSH access at 172.28.1.1.
+The revised target removes Admin/Internal interfaces, DHCP instances and
+restricted-LAN firewall policy. The existing Jangala shaping settings and
+implementation, WAN/cellular policy, and shared switch services are unchanged.
+
+All 1,806 project tests pass. Target rendering checks the common untagged
+membership, single LAN/DHCP/resolver, management access and separate WAN.
+The local OpenWrt VM passed kernel readback and raw Ethernet probes for
+four-port untagged forwarding, rejecting nonmember VLANs, a test-only port
+reassignment, removal of old membership and disabled-port isolation. The
+changed Lua test files pass lint with zero warnings or errors.
+
+The revised product layout still requires physical-device validation. The
+test-only reassignment segment is absent from the product configuration.

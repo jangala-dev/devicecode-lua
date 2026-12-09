@@ -15,7 +15,8 @@ if arg[2] == 'apply' then
 	local remove = {}
 	c:foreach('network', nil, function(s)
 		if s['.name'] == 'dev_wired_switch' or s['.name']:match('^wired_vlan_')
-			or s['.name']:match('^dev_bridge_') or s['.name'] == 'gb2_probe' then remove[#remove + 1] = s['.name'] end
+			or s['.name']:match('^dev_bridge_') or s['.name'] == 'gb2_probe'
+			or s['.name'] == 'gb2_cpu_probe' then remove[#remove + 1] = s['.name'] end
 	end)
 	for _, name in ipairs(remove) do c:delete('network', name) end
 	for _, ch in ipairs(plan.changes) do
@@ -27,6 +28,12 @@ if arg[2] == 'apply' then
 	assert(c:set('network', 'gb2_probe', 'interface'))
 	assert(c:set('network', 'gb2_probe', 'proto', 'none'))
 	assert(c:set('network', 'gb2_probe', 'device', 'br-ports'))
+	if phase == 'reassign' then
+		-- Activate a CPU-facing test destination for the reassigned port.
+		assert(c:set('network', 'gb2_cpu_probe', 'interface'))
+		assert(c:set('network', 'gb2_cpu_probe', 'proto', 'none'))
+		assert(c:set('network', 'gb2_cpu_probe', 'device', 'br-ports.8'))
+	end
 	assert(c:commit('network'))
 	return
 end
