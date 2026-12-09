@@ -494,9 +494,22 @@ local function copy_intent_to_model(s, apply_intent, configured_intent)
 end
 
 
+-- A modem that resets drops its uplink record, or reports it without a Linux
+-- port for a while, and then comes back on the same port. Its WAN member is
+-- realised from the last port its role was bound to, so that doesn't rewrite
+-- the network config twice: each rewrite restarts dnsmasq, the firewall and
+-- mwan3. A modem that comes back on another port still rewrites it once.
 local function realised_sources(state)
 	local snap = state.model and state.model:snapshot() or {}
-	return snap.sources or { gsm_uplinks = {} }
+	local sources = snap.sources or { gsm_uplinks = {} }
+	for role, ifname in pairs(state.gsm_bound_ifnames or {}) do
+		local rec = sources.gsm_uplinks and sources.gsm_uplinks[role]
+		if type(rec) == 'table' then
+			if type(rec.linux) ~= 'table' then rec.linux = {} end
+			if type(rec.linux.ifname) ~= 'string' or rec.linux.ifname == '' then rec.linux.ifname = ifname end
+		end
+	end
+	return sources
 end
 
 local function realise_intent(state, intent)
@@ -965,6 +978,11 @@ local function handle_gsm_uplink_changed(state, ev)
 	local reconnected = (state.gsm_uplink_seen_connected[role] == true or not state.started_with_box)
 		and prev ~= nil and prev.connected ~= true and payload.connected == true
 	if payload.connected == true then state.gsm_uplink_seen_connected[role] = true end
+	local bound_ifname = type(payload.linux) == 'table' and payload.linux.ifname or nil
+	if type(bound_ifname) == 'string' and bound_ifname ~= '' then
+		state.gsm_bound_ifnames = state.gsm_bound_ifnames or {}
+		state.gsm_bound_ifnames[role] = bound_ifname
+	end
 	-- Otherwise a connect only starts the interface, which netifd left down: one
 	-- ifup event, with no ifdown to race mwan3's handlers. A first report that
 	-- isn't connected stops it, in case an earlier net started it.
