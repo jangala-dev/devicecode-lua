@@ -528,9 +528,8 @@ function ModemBackend:read_identity()
 	-- The driver will re-call read_identity() after model hooks are applied.
 	firmware = firmware or nil
 	-- A modem that can't report firmware status at all has its revision as the best version.
-	if not firmware and firmware_err == FIRMWARE_STATUS_UNSUPPORTED
-		and type(modem_info.revision) == "string" and modem_info.revision ~= "" then
-		firmware = modem_info.revision
+	if not firmware and firmware_err == FIRMWARE_STATUS_UNSUPPORTED then
+		firmware = normalize_optional_string(modem_info.revision)
 	end
 
 	return modem_types.new.ModemIdentityInfo(

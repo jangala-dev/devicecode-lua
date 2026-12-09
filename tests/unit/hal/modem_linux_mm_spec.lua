@@ -332,7 +332,7 @@ function tests.test_linux_mm_signal_parser_reports_empty_success_without_valid_s
 end
 
 -- read_identity with mmcli stubbed: firmware_reply is the --firmware-status result.
-local function identity_with_firmware_status(firmware_reply)
+local function identity_with_firmware_status(firmware_reply, revision)
 	local Backend = linux_mm._test.ModemBackend
 	local modem_json = assert(json.encode({ modem = {
 		['3gpp'] = { imei = '000000000000001' },
@@ -343,7 +343,7 @@ local function identity_with_firmware_status(firmware_reply)
 			drivers = { 'qmi_wwan', 'option' },
 			plugin = 'quectel',
 			model = 'EM12-G',
-			revision = 'TESTREV01A01M4G',
+			revision = revision or 'TESTREV01A01M4G',
 		},
 	} }))
 	local saved = exec.command
@@ -382,6 +382,12 @@ end
 function tests.test_linux_mm_identity_leaves_firmware_unset_on_other_firmware_status_errors()
 	local identity = identity_with_firmware_status({
 		output = 'error: couldn\'t find modem\n', code = 1 })
+	eq(identity.firmware, nil)
+end
+
+function tests.test_linux_mm_identity_ignores_placeholder_revision_when_firmware_status_unsupported()
+	local identity = identity_with_firmware_status({
+		output = 'error: firmware status unsupported\n', code = 1 }, '--')
 	eq(identity.firmware, nil)
 end
 
