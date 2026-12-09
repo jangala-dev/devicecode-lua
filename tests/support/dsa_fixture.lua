@@ -17,12 +17,7 @@ M.links = { { ifname = 'br-ports', linkinfo = { info_kind = 'bridge', info_data 
 function M.run_command(argv)
 	if argv[1] == 'bridge' then return assert(json.encode(M.vlans)) end
 	if argv[1] == 'ip' then return assert(json.encode(M.links)) end
-	if argv[1] == 'lldpcli' then return '{"lldp":{}}' end
 	if argv[1] == 'ubus' then return '{"present":true,"carrier":true,"speed":"1000F","autoneg":true}' end
-	if argv[1] == 'ethtool' then
-		if argv[3] == 'eth1' then return 'rx_bytes: 100\ntx_bytes: 200\nrx_packets: 1\ntx_packets: 2\n' end
-		return 'rx_bytes: 999\ntx_bytes: 999\nRxBytes: 100\nTxBytes: 200\nRxDrop: 0\nTxDrop: 0\n'
-	end
 	error('unexpected fixture command: ' .. table.concat(argv, ' '))
 end
 return M

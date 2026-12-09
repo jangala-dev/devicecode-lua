@@ -696,7 +696,7 @@ local function build_surface_counters(data)
 	for i, port in ipairs(ports) do
 		local name = tostring(port.port or port.name or ('port-' .. i))
 		local counters = parse_surface_counters(rmon_ports[i])
-		if counters then counters.sampled_at = fibers.now(); out[name] = counters end
+		if counters then out[name] = counters end
 	end
 	return out
 end

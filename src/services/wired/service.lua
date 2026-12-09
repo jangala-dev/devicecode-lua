@@ -16,8 +16,6 @@ local tablex = require 'shared.table'
 
 local layout_mod = require 'services.wired.layout'
 local retained_publish = require 'devicecode.support.retained_publish'
-local metrics_mod = require 'services.wired.metrics'
-local sleep = require 'fibers.sleep'
 
 local M = {}
 
@@ -751,7 +749,6 @@ local function rebuild_derived(snap)
 			attachment = copy(desired.attachment),
 			observed = { attachment = observed_attachment, poe = observed_poe, source = source_from_binding(binding) },
 			link = link,
-			sampled_at = copy(p_surface and p_surface.sampled_at),
 			poe = observed_poe,
 			availability = availability,
 		}
@@ -867,8 +864,6 @@ local function publish(state)
 			{ 'state', 'wired', 'layout' })
 	end
 	if lok ~= true then return nil, lerr end
-	state.metric_state = state.metric_state or metrics_mod.new()
-	metrics_mod.emit(state.svc, snap, state.metric_state, now())
 	local ok, err, changed = publisher.publish_dirty_now(state.conn, snap, state.published, state.dirty)
 	if ok ~= true then return nil, err end
 	if (changed or 0) > 0 then
@@ -993,7 +988,6 @@ function M.build_state(scope, opts)
 		dirty = publisher.mark_all(publisher.new_dirty_state()),
 		logged_surface_state = {},
 		logged_counter_state = {},
-		next_metric_tick = now() + 30,
 		operator_started_at = now(),
 		operator_settle_s = tonumber(opts.operator_settle_s) or OPERATOR_SETTLE_S,
 	}
@@ -1011,8 +1005,6 @@ end
 
 function M.next_event_op(state)
 	local arms = {
-		metric_tick = sleep.sleep_until_op(state.next_metric_tick or (now() + 30))
-			:wrap(function() return { kind = 'metric_tick' } end),
 		config = state.config_watch:recv_op(),
 		net = state.net_watch:recv_op():wrap(function (ev, err) return { kind = ev and 'net_segments_changed' or 'net_segments_closed', ev = ev, err = err } end),
 		assembly = state.assembly_watch:recv_op():wrap(function (ev, err) return { kind = ev and 'assembly_changed' or 'assembly_closed', ev = ev, err = err } end),
@@ -1023,7 +1015,6 @@ end
 
 function M.handle_event(state, ev)
 	if not ev then return nil, 'wired event stream closed' end
-	if ev.kind == 'metric_tick' then state.next_metric_tick = now() + 30; return publish(state) end
 	if ev.kind == 'wired_config_changed' then return apply_config(state, ev) end
 	if ev.kind == 'wired_config_closed' then return nil, ev.err or 'wired config closed' end
 	if ev.kind == 'net_segments_changed' then return apply_net_segments(state, ev.ev) end

@@ -2064,17 +2064,6 @@
         "heartbeat": {
           "protocol": "http",
           "process": []
-        },
-        "wired_counter": {
-          "protocol": "http",
-          "process": [
-            {
-              "type": "DeltaValue"
-            }
-          ]
-        },
-        "wired_state": {
-          "template": "any_change"
         }
       }
     }
