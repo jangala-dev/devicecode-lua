@@ -499,12 +499,27 @@ end
 -- realised from the last port its role was bound to, so that doesn't rewrite
 -- the network config twice: each rewrite restarts dnsmasq, the firewall and
 -- mwan3. A modem that comes back on another port still rewrites it once.
-local function realised_sources(state)
+-- Not for a member with traffic shaping: the rewrite puts its qdiscs back on
+-- the new device, and an apply can't shape a device that is gone.
+local function role_has_shaped_member(intent, role)
+	local members = intent and intent.wan and intent.wan.members or {}
+	for _, m in pairs(members) do
+		local src = type(m) == 'table' and m.source or nil
+		if type(src) == 'table' and src.kind == 'gsm-uplink' and src.id == role
+			and type(m.shaping) == 'table' and m.shaping.enabled ~= false then
+			return true
+		end
+	end
+	return false
+end
+
+local function realised_sources(state, intent)
+	intent = intent or state.base_intent
 	local snap = state.model and state.model:snapshot() or {}
 	local sources = snap.sources or { gsm_uplinks = {} }
 	for role, ifname in pairs(state.gsm_bound_ifnames or {}) do
 		local rec = sources.gsm_uplinks and sources.gsm_uplinks[role]
-		if type(rec) == 'table' then
+		if type(rec) == 'table' and not role_has_shaped_member(intent, role) then
 			if type(rec.linux) ~= 'table' then rec.linux = {} end
 			if type(rec.linux.ifname) ~= 'string' or rec.linux.ifname == '' then rec.linux.ifname = ifname end
 		end
@@ -513,11 +528,11 @@ local function realised_sources(state)
 end
 
 local function realise_intent(state, intent)
-	return intent_realiser.realise(intent, realised_sources(state))
+	return intent_realiser.realise(intent, realised_sources(state, intent))
 end
 
 local function realised_fingerprint(state, intent)
-	return intent_realiser.realised_fingerprint(intent, realised_sources(state))
+	return intent_realiser.realised_fingerprint(intent, realised_sources(state, intent))
 end
 
 local function accept_pending_intent(state, intent, reason)
