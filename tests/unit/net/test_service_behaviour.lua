@@ -331,6 +331,70 @@ function tests.test_gsm_reconnect_restarts_member_interface()
 	end)
 end
 
+-- A modem reset drops the uplink record, then the modem reports again, first
+-- without its port. Coming back on the same port must not rewrite the network
+-- config; coming back on another port rewrites it once.
+function tests.test_gsm_modem_reset_on_same_port_does_not_reapply()
+	run_virtual_fibers.run_auto(function (scope)
+		local b = busmod.new()
+		local conn = b:connect()
+		local reader = b:connect()
+		local calls = {}
+		local hal = success_hal(calls)
+		hal.restart_interface_op = function (_, req)
+			return op.always({ ok = true, backend = 'test', interface = req.interface })
+		end
+
+		local c = cfg()
+		c.wan = {
+			members = {
+				modem_primary = { interface = 'modem_primary', source = { kind = 'gsm-uplink', id = 'primary' } },
+			},
+		}
+		local function uplink(connected, ifname)
+			conn:retain(topics.gsm_uplink('primary'),
+				{ connected = connected, available = connected, linux = { ifname = ifname } })
+		end
+		local function settle() fibers.perform(sleep.sleep_op(0.3)) end
+
+		uplink(true, 'wwan0')
+		retain_network_config_status(conn, 'available')
+		local child = start_service(scope, conn, { conn = conn, config = c, rev = 34, hal = hal, observe = false })
+
+		local view = reader:retained_view(topics.summary())
+		probe.wait_versioned_until('net running summary with primary modem member',
+			function () return view:version() end,
+			function (seen) return view:changed_op(seen) end,
+			function ()
+				local msg = view:get(topics.summary())
+				return msg and msg.payload and msg.payload.state == 'running' and msg.payload or nil
+			end,
+			{ timeout = 0.5 })
+		view:close()
+		settle()
+		local applies = #calls
+		eq(calls[applies].intent.interfaces.modem_primary.endpoint.ifname, 'wwan0')
+
+		uplink(false, 'wwan0')
+		conn:unretain(topics.gsm_uplink('primary'))
+		settle()
+		uplink(false, nil)
+		uplink(false, 'wwan0')
+		uplink(true, 'wwan0')
+		settle()
+		eq(#calls, applies, 'no apply when the modem comes back on the same port')
+
+		conn:unretain(topics.gsm_uplink('primary'))
+		uplink(true, 'wwan1')
+		settle()
+		eq(#calls, applies + 1, 'one apply when the modem comes back on another port')
+		eq(calls[#calls].intent.interfaces.modem_primary.endpoint.ifname, 'wwan1')
+
+		child:cancel('test complete')
+		fibers.perform(child:join_op())
+	end)
+end
+
 -- net starts with the uplink disconnected, then the modem connects. Returns
 -- the restarts seen after the first connect, and after a drop and reconnect.
 local function first_connect_restarts(boot_window_s, start_marker)
