@@ -494,17 +494,45 @@ local function copy_intent_to_model(s, apply_intent, configured_intent)
 end
 
 
-local function realised_sources(state)
+-- A modem that resets drops its uplink record, or reports it without a Linux
+-- port for a while, and then comes back on the same port. Its WAN member is
+-- realised from the last port its role was bound to, so that doesn't rewrite
+-- the network config twice: each rewrite restarts dnsmasq, the firewall and
+-- mwan3. A modem that comes back on another port still rewrites it once.
+-- Not for a member with traffic shaping: the rewrite puts its qdiscs back on
+-- the new device, and an apply can't shape a device that is gone.
+local function role_has_shaped_member(intent, role)
+	local members = intent and intent.wan and intent.wan.members or {}
+	for _, m in pairs(members) do
+		local src = type(m) == 'table' and m.source or nil
+		if type(src) == 'table' and src.kind == 'gsm-uplink' and src.id == role
+			and type(m.shaping) == 'table' and m.shaping.enabled ~= false then
+			return true
+		end
+	end
+	return false
+end
+
+local function realised_sources(state, intent)
+	intent = intent or state.base_intent
 	local snap = state.model and state.model:snapshot() or {}
-	return snap.sources or { gsm_uplinks = {} }
+	local sources = snap.sources or { gsm_uplinks = {} }
+	for role, ifname in pairs(state.gsm_bound_ifnames or {}) do
+		local rec = sources.gsm_uplinks and sources.gsm_uplinks[role]
+		if type(rec) == 'table' and not role_has_shaped_member(intent, role) then
+			if type(rec.linux) ~= 'table' then rec.linux = {} end
+			if type(rec.linux.ifname) ~= 'string' or rec.linux.ifname == '' then rec.linux.ifname = ifname end
+		end
+	end
+	return sources
 end
 
 local function realise_intent(state, intent)
-	return intent_realiser.realise(intent, realised_sources(state))
+	return intent_realiser.realise(intent, realised_sources(state, intent))
 end
 
 local function realised_fingerprint(state, intent)
-	return intent_realiser.realised_fingerprint(intent, realised_sources(state))
+	return intent_realiser.realised_fingerprint(intent, realised_sources(state, intent))
 end
 
 local function accept_pending_intent(state, intent, reason)
@@ -965,6 +993,15 @@ local function handle_gsm_uplink_changed(state, ev)
 	local reconnected = (state.gsm_uplink_seen_connected[role] == true or not state.started_with_box)
 		and prev ~= nil and prev.connected ~= true and payload.connected == true
 	if payload.connected == true then state.gsm_uplink_seen_connected[role] = true end
+	local bound_ifname = type(payload.linux) == 'table' and payload.linux.ifname or nil
+	if type(bound_ifname) == 'string' and bound_ifname ~= '' then
+		state.gsm_bound_ifnames = state.gsm_bound_ifnames or {}
+		-- A port now used by this role is no longer another role's last port.
+		for other, other_ifname in pairs(state.gsm_bound_ifnames) do
+			if other ~= role and other_ifname == bound_ifname then state.gsm_bound_ifnames[other] = nil end
+		end
+		state.gsm_bound_ifnames[role] = bound_ifname
+	end
 	-- Otherwise a connect only starts the interface, which netifd left down: one
 	-- ifup event, with no ifdown to race mwan3's handlers. A first report that
 	-- isn't connected stops it, in case an earlier net started it.
