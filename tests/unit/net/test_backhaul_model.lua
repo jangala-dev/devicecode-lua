@@ -129,6 +129,32 @@ function tests.test_gsm_uplink_uses_mwan3_status_not_gsm_connection_state()
 	eq(uplink.gsm, nil)
 end
 
+-- mwan3 starts every uplink online (initial_state, #364); consumers tell a proven online from that start by the
+-- probes, so a cellular uplink must carry them as a wired one does.
+function tests.test_gsm_uplink_carries_mwan3_probes_like_host_uplinks()
+	local status = {
+		interface = 'modem_primary', ifname = 'wwan0', state = 'online', usable = true,
+		probes = { { ip = '1.1.1.1', status = 'down' }, { ip = '8.8.8.8', status = 'down' } },
+	}
+	local model = backhaul.reduce({
+		wan = {
+			configured_members = {
+				gsm_primary = { interface = 'modem_primary', source = { kind = 'gsm-uplink', id = 'primary' } },
+			},
+		},
+		sources = { gsm_uplinks = { primary = { connected = true, linux = { ifname = 'wwan0' } } } },
+		observed = { snapshot = { multiwan = { backend = 'openwrt', source = 'mwan3',
+			interfaces_by_semantic = { modem_primary = status } } } },
+	}, { now = 42 })
+
+	local probes = ok(model.uplinks.gsm_primary.probes, 'gsm uplink probes expected')
+	eq(#probes, 2)
+	eq(probes[1].ip, '1.1.1.1')
+	eq(probes[2].status, 'down')
+	status.probes[1].status = 'up'
+	eq(probes[1].status, 'down', 'probes are a copy')
+end
+
 function tests.test_gsm_uplink_remains_offline_when_mwan3_is_offline_even_if_gsm_connected()
 	local model = backhaul.reduce({
 		wan = {
