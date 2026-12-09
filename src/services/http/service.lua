@@ -393,13 +393,12 @@ function HttpService:_submit_event(ev, label, opts)
 	opts = opts or {}
 	if not ev or not ev.kind then return nil, 'invalid_event' end
 	local err
-	if self._overflow:empty() then
+	if self._closed or self._overflow:empty() then
 		local ok
 		ok, err = try_admit_event_now(self._event_tx, ev, label or 'http_event_report_failed')
 		if ok == true then return true end
 	end
-	-- Join a non-empty overflow even once closing, so nothing overtakes it.
-	if err == nil or (not self._closed and tostring(err):match(': full$')) then
+	if not self._closed and (err == nil or tostring(err):match(': full$')) then
 		if self:_overflow_event(ev) then return true end
 		err = (label or 'http_event_report_failed') .. ': overflow_full'
 	end
