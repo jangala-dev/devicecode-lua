@@ -162,8 +162,9 @@ OPENWRT_SSH_PORT=2292 tests/integration/openwrt_vm/tests/test_getbox_dsa_switch.
 
 The VM cannot validate MT7531 offload, physical socket labels, hardware
 counter increments on locally switched traffic, or real link/LLDP behavior.
-No physical device, including the protected Tailscale GetBox, was accessed
-or changed for implementation. No deployment is authorized by these tests.
+Initial forwarding validation used only the local VM. Later, explicitly
+authorized bench sessions are recorded below; the VM tests themselves do not
+authorize deployment.
 
 On a recoverable bench device later, manually install a candidate image,
 confirm console/recovery access and socket labels, and exercise DHCP/DNS,
@@ -205,3 +206,47 @@ RTL8380 HTTP/PoE path and new scalar exports under real polling failures.
   `Not logged in · Please run /login`. Under AGENTS.md, an independent fresh
   Codex agent substituted. Findings were checked against code and fixed;
   this is not represented as a Claude approval.
+
+## Supervised bench validation
+
+On 2026-12-07, the wired-only candidate was exercised on a physically supervised
+GetBox v2. Reported client results matched the intended roles: LAN1 obtained
+172.28.32.x, reported approximately 1.5 Mbps and could not reach the dashboard;
+LAN2 obtained 172.28.8.x with approximately 600/100 Mbps and dashboard access;
+LAN4 obtained 172.28.100.x with approximately 600/100 Mbps and dashboard access.
+LAN3 had earlier reported approximately 700/100 Mbps and dashboard access; its
+client subnet was not confirmed. The original runtime and network were restored
+at the user's request.
+
+On 2026-12-09, a separate locally connected GetBox v2 was exercised with GSM
+enabled. This reproduced a startup race: GSM supplied its interface binding
+while an earlier switch activation was still draining. HAL's generic 30-second
+control deadline expired before the next serialized network apply completed,
+leaving NET marked failed despite working switch and cellular connectivity.
+
+The default deadline for `network-config.apply` is now 120 seconds. Other
+controls retain their existing deadline, explicit HAL control timeout overrides
+remain effective, and caller cancellation and transaction ownership are
+unchanged. Real-HAL virtual-time regressions cover a slow apply, a new apply
+waiting behind an abandoned activation, a stuck apply, other verbs and an
+explicit override. The original regression failed at 30 seconds before the fix;
+all 1,805 project tests pass with the fix.
+
+The updated full-service candidate completed a verified network apply, reported
+five wired surfaces with no validation violations, and selected the connected
+cellular uplink. The modem had an IPv4 address and default route, and an HTTPS
+request from the box returned HTTP 200. The opt-in readback helper passed all
+four observation groups and hardware counter availability for all five ports,
+with unsupported switch sensors absent. The installed `ip-tiny` supported the
+required JSON/detail commands; the bench added `ethtool`, `ip-bridge` and
+JSON-enabled `lldpd` without replacing it.
+
+This bench device had no `/data/configs/mainflux.cfg` before deployment. Cloud
+metrics publication and cloud-provided SSID settings remained unconfigured;
+local wired observations were available.
+
+These sessions used a temporary runtime and an independent one-hour recovery
+watchdog, preserving the original runtime and saved host network profiles.
+They do not validate a complete firmware image, reboot persistence, tagged AP
+client forwarding on the physical switch, ASIC counter increments for traffic
+switched between front ports, or the BigBox v1 hardware path.
