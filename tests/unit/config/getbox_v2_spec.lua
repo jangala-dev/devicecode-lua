@@ -399,11 +399,14 @@ function T.getbox_v2_wan_is_wired_then_one_modem()
 	eq(members.modem_primary.source.id, 'primary')
 end
 
-function T.getbox_v2_runs_no_speedtests()
+-- Speed tests run, at most once an hour per uplink (the default minimum
+-- interval), as on Big Box.
+function T.getbox_v2_runs_capped_speedtests()
 	local intent = net_intent(load_doc())
-	eq(intent.wan.load_balancing.speedtests.enabled, false)
+	eq(intent.wan.load_balancing.speedtests.enabled, true)
 	local wan_policy = require 'services.net.wan_policy'
-	eq(wan_policy.speedtest_enabled(intent), false)
+	eq(wan_policy.speedtest_enabled(intent), true)
+	eq(wan_policy.speedtest_min_interval_s(intent), 3600)
 end
 
 -- NET publishes traffic counters for the main LAN (jng), adm, the wired WAN
