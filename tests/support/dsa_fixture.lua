@@ -5,11 +5,11 @@ local function vlan(vid, native)
 	return { vlan = vid, flags = native and { 'PVID', 'Egress Untagged' } or {} }
 end
 M.vlans = {
-	{ ifname = 'br-ports', vlans = { vlan(8), vlan(32), vlan(100) } },
+	{ ifname = 'br-ports', vlans = { vlan(32) } },
 	{ ifname = 'lan1', vlans = { vlan(32, true) } },
-	{ ifname = 'lan2', vlans = { vlan(8, true) } },
-	{ ifname = 'lan3', vlans = { vlan(8), vlan(32), vlan(100, true) } },
-	{ ifname = 'lan4', vlans = { vlan(8), vlan(32), vlan(100, true) } },
+	{ ifname = 'lan2', vlans = { vlan(32, true) } },
+	{ ifname = 'lan3', vlans = { vlan(32, true) } },
+	{ ifname = 'lan4', vlans = { vlan(32, true) } },
 }
 M.links = { { ifname = 'br-ports', linkinfo = { info_kind = 'bridge', info_data = { vlan_filtering = 1 } } },
 	{ ifname = 'lan1', master = 'br-ports' }, { ifname = 'lan2', master = 'br-ports' },
