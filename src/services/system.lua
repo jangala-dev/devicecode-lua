@@ -184,7 +184,9 @@ local PLATFORM_IDENTITY_METRICS = {
 	{ field = 'hw_revision',    metric_key = 'hw_id' },
 	{ field = 'fw_version',     metric_key = 'fw_id' },
 	{ field = 'serial',         metric_key = 'serial' },
-	{ field = 'board_revision', metric_key = 'board_revision' },
+	-- Only some boards keep a board_revision in their U-Boot environment; without one
+	-- the platform driver reads "", which isn't a revision.
+	{ field = 'board_revision', metric_key = 'board_revision', omit_empty = true },
 }
 
 local SYSINFO_METRICS = {
@@ -368,8 +370,9 @@ local function publish_platform_identity_metrics(svc, platform_cap, timeout)
 
 	local published = false
 	for _, metric in ipairs(PLATFORM_IDENTITY_METRICS) do
-		if identity[metric.field] ~= nil then
-			published = publish_system_metric(svc, metric.metric_key, identity[metric.field]) or published
+		local value = identity[metric.field]
+		if value ~= nil and not (metric.omit_empty and value == '') then
+			published = publish_system_metric(svc, metric.metric_key, value) or published
 		end
 	end
 

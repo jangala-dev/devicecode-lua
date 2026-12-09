@@ -64,6 +64,38 @@ function T.publish_platform_identity_publishes_state_and_legacy_metrics()
 	end)
 end
 
+-- A board without a board_revision in its U-Boot environment (Get Box V2) reads "":
+-- send no board_revision rather than an empty one, and keep the other fields.
+function T.publish_platform_identity_omits_empty_board_revision()
+	fibers.run(function()
+		local metrics = {}
+		local svc = {
+			wall = function() return '2026-12-09 12:00:00' end,
+			_retain = function() end,
+			obs_metric = function(_, key, payload) metrics[key] = payload end,
+			obs_log = function() end,
+		}
+		local cap = {
+			call_control_op = function()
+				return op.always({
+					ok = true,
+					reason = {
+						hw_revision = 'getbox-v2 1.0',
+						fw_version = 'getbox-v2-v0.0.0',
+						serial = 'test-serial-0001',
+						board_revision = '',
+					},
+				})
+			end,
+		}
+
+		assert_true(system._test.publish_platform_identity_metrics(svc, cap, 0.1))
+		assert_eq(metrics.board_revision, nil)
+		assert_eq(metrics.hw_id.value, 'getbox-v2 1.0')
+		assert_eq(metrics.fw_id.value, 'getbox-v2-v0.0.0')
+	end)
+end
+
 function T.usb3_control_is_gated_to_bigbox_ss_and_follows_config()
 	assert_eq(system._test.usb_verb_for_config('bigbox-ss', { usb3_enabled = false }), 'disable')
 	assert_eq(system._test.usb_verb_for_config('bigbox-ss', { usb3_enabled = true }), 'enable')
