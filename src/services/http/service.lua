@@ -14,6 +14,7 @@ local registry_mod = require 'services.http.registry'
 local operations = require 'services.http.operations'
 local operation_owner = require 'services.http.operation_owner'
 local queue = require 'devicecode.support.queue'
+local fifo = require 'fibers.utils.fifo'
 local config_watch = require 'devicecode.support.config_watch'
 local config_mod = require 'services.http.config'
 local service_events = require 'devicecode.support.service_events'
@@ -24,6 +25,9 @@ local M = {}
 local perform = fibers.perform
 
 local DEFAULT_MAX_EVENT_HISTORY = 0
+-- Events that find the event queue full wait in an overflow FIFO instead of
+-- failing the service; past this many waiting events a full queue is fatal again.
+local DEFAULT_MAX_EVENT_OVERFLOW = 4096
 
 local function normalise_initial_config(opts)
 	local raw = opts.config
@@ -364,11 +368,40 @@ function HttpService:_log_event(ev)
 	return true
 end
 
+-- A burst larger than the event queue (many clients going at once, for example
+-- follow streams finding their clients gone on the same tick) must not fail the
+-- service. An event that finds the queue full joins the overflow FIFO, and while
+-- the overflow is non-empty every new event joins it too, so the queue only ever
+-- holds events older than the overflow's and the coordinator sees them in order.
+function HttpService:_overflow_event(ev)
+	local max = tonumber(self._opts and self._opts.max_event_overflow) or DEFAULT_MAX_EVENT_OVERFLOW
+	if self._overflow:length() >= max then return false end
+	self._overflow:push(ev)
+	return true
+end
+
+function HttpService:_next_event()
+	if not self._overflow:empty() then
+		local ev = queue.try_recv_now(self._event_rx)
+		if ev ~= nil then return ev end
+		return self._overflow:pop()
+	end
+	return perform(self._event_rx:recv_op())
+end
+
 function HttpService:_submit_event(ev, label, opts)
 	opts = opts or {}
 	if not ev or not ev.kind then return nil, 'invalid_event' end
-	local ok, err = try_admit_event_now(self._event_tx, ev, label or 'http_event_report_failed')
-	if ok == true then return true end
+	local err
+	if self._closed or self._overflow:empty() then
+		local ok
+		ok, err = try_admit_event_now(self._event_tx, ev, label or 'http_event_report_failed')
+		if ok == true then return true end
+	end
+	if not self._closed and (err == nil or tostring(err):match(': full$')) then
+		if self:_overflow_event(ev) then return true end
+		err = (label or 'http_event_report_failed') .. ': overflow_full'
+	end
 
 	self._event_admission_failure = err or 'http_event_report_failed'
 	-- Once service shutdown has begun, the observing scope is no longer healthy.
@@ -867,7 +900,7 @@ end
 
 function HttpService:_coordinator_loop()
 	while true do
-		local ev, err = perform(self._event_rx:recv_op())
+		local ev, err = self:_next_event()
 		if not ev then return nil, err end
 		local ok, herr = self:_handle_event(ev)
 		if ok == nil or ok == false then error(herr or 'http_coordinator_event_failed', 0) end
@@ -975,6 +1008,7 @@ function M.open_handle(conn, opts)
 		_closed = false,
 		_events = {},
 		_event_seq = 0,
+		_overflow = fifo.new(),
 		_owned_requests = {},
 		_obs = {
 			last_status_key = nil,
