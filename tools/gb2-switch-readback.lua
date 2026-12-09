@@ -29,6 +29,6 @@ fibers.run(function()
 	io.write(assert(json.encode(snapshot)), '\n')
 	assert(snapshot.ok and next(snapshot.status.errors or {}) == nil, 'one or more observation groups failed')
 	assert(not snapshot.power and not snapshot.runtime and not snapshot.identity, 'unsupported sensors must be absent')
-	for _, port in ipairs(cfg.ports) do assert(snapshot.counters[port], 'missing hardware counters: ' .. port) end
+	assert(not snapshot.counters and not snapshot.topology, 'per-port telemetry is outside cloud parity')
 	provider:terminate('smoke test complete')
 end)
