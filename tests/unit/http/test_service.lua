@@ -411,6 +411,34 @@ function M.test_event_overflow_past_its_bound_fails_observing_service()
 	end)
 end
 
+function M.test_late_event_after_terminate_with_overflow_is_benign()
+	run_virtual_fibers.run_auto(function (scope)
+		local child = ok(scope:child())
+		local tx, rx = mailbox.new(1, { full = 'reject_newest' })
+		ok(child:spawn(function ()
+			local b = bus.new()
+			local root = b:connect({ origin_base = { kind = 'local' } })
+			local svc = ok(http_service.open_handle(root, {
+				driver = fake_driver(), id = 'main', event_queue_len = 1, max_event_overflow = 1,
+			}))
+			return fibers.perform(tx:send_op(svc))
+		end))
+		local svc = ok(fibers.perform(rx:recv_op()))
+		yield_many(5)
+		local port = svc:_event_port({ source = 'test' }, { label = 'http_backend_done_report_failed' })
+		for i = 1, 3 do
+			svc:_submit_event({ kind = 'context_admitted', listener_id = 'l1', context_id = 'c' .. i,
+				generation = svc._generation }, 'http_listener_context_event_report_failed')
+		end
+		svc:terminate('test_done')
+		local reported, err = port:emit_required({ kind = 'backend_done' })
+		eq(reported, true, 'a late event after terminate should be benign: ' .. tostring(err))
+		child:cancel('test_done')
+		local st = fibers.perform(child:join_op())
+		eq(st, 'cancelled', 'a late event after terminate should not fail the service')
+	end)
+end
+
 function M.test_bus_request_abandonment_cancels_admitted_http_operation()
 	run_virtual_fibers.run_auto(function ()
 		local b = bus.new()
