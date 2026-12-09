@@ -177,6 +177,7 @@ local function reduce_gsm(snapshot, uplink_id, member, opts)
 		source = { kind = 'gsm-uplink', id = gsm_source(member) },
 		status_source = status_source(snapshot, st),
 		link = link_view(snapshot, iface, member, 'gsm-uplink'),
+		probes = st and copy(st.probes) or nil,
 		observed_at = st and (st.observed_at or ((observed_multiwan(snapshot) or {}).observed_at))
 			or (is_table(gsm) and (gsm.updated_at or gsm.observed_at) or (opts and opts.now)),
 	}
