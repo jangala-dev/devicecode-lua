@@ -297,6 +297,58 @@ end
 
 
 
+function tests.test_logs_follow_keepalive_releases_feed_when_client_has_gone()
+	run_fibers.run(function (scope)
+		local bus = busmod.new()
+		local monitor = bus:connect({ origin_base = { service = 'monitor-test' } })
+		local ui = bus:connect({ origin_base = { service = 'ui-logs-test' } })
+		local ep = assert(monitor:bind({ 'cap', 'monitor', 'main', 'rpc', 'follow-logs' }, { queue_len = 1 }))
+		scope:finally(function () ep:close(); monitor:disconnect(); ui:disconnect() end)
+
+		-- A quiet log feed: it never has a record, so only the keepalive writes.
+		local closed_ch = channel.new(1)
+		local feed = {
+			_id = 1,
+			recv_op = function () return channel.new():get_op() end,
+			close = function (_, reason) closed_ch:put(reason or 'closed'); return true end,
+		}
+		fibers.spawn(function ()
+			local req = ep:recv()
+			req:reply({ ok = true, feed = feed, follower_id = 1 })
+		end)
+
+		-- The client has gone: the first body write fails.
+		local ctx = fake_ctx('GET', '/api/logs/follow')
+		local chunks = {}
+		ctx.write_chunk_op = function (_, chunk)
+			return fibers.always(function ()
+				chunks[#chunks + 1] = tostring(chunk)
+				return nil, 'client_gone'
+			end):wrap(function (th) return th() end)
+		end
+
+		local owner, cerr = scope:child()
+		assert_not_nil(owner, cerr)
+		local done_ch = channel.new(1)
+		local ok_spawn, spawn_err = owner:spawn(function (s)
+			done_ch:put({ pcall(request.run, s, ctx, { conn = ui, log_follow_keepalive_s = 0.05 }) })
+		end)
+		assert_true(ok_spawn, spawn_err)
+
+		-- The keepalive write fails, so the handler ends instead of waiting for a record.
+		local done = done_ch:get()
+		assert_eq(done[1], false)
+		assert_eq(done[2], 'client_gone')
+		assert_eq(#chunks, 1)
+		assert_eq(chunks[1], ': keepalive\n\n')
+
+		-- Ending the request scope closes the feed, which removes the follower.
+		owner:cancel('request_done')
+		fibers.perform(owner:join_op())
+		assert_not_nil(closed_ch:get())
+	end)
+end
+
 function tests.test_disabled_updates_hide_status_upload_and_commit_routes()
 	run_fibers.run(function (scope)
 		for _, spec in ipairs({
