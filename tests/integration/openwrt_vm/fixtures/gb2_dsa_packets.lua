@@ -13,6 +13,7 @@ struct gb2_time { long sec, nsec; };
 local C = ffi.C
 local descriptors = {}
 local names = { 'peer1', 'peer2', 'peer3', 'peer4', 'ap8', 'ap32', 'bad100', 'bad8', 'ap4v8', 'ap4v32' }
+if arg[1] == 'reassign' then names[#names + 1] = 'br-ports.8' end
 for _, name in ipairs(names) do
 	local fd = C.socket(17, 3, 0x0300) -- AF_PACKET, SOCK_RAW, htons(ETH_P_ALL)
 	assert(fd >= 0, 'socket failed')
@@ -44,12 +45,20 @@ local function probe(source, expected, forbidden, sequence)
 end
 local phase = arg[1]
 if phase == 'initial' then
-	probe('peer1', { 'ap32', 'ap4v32' }, { 'peer2', 'ap8', 'ap4v8' }, 1)
-	probe('peer2', { 'ap8', 'ap4v8' }, { 'peer1', 'bad8', 'ap32', 'ap4v32' }, 2)
-	probe('peer3', { 'peer4' }, { 'peer1', 'peer2', 'ap4v8', 'ap4v32' }, 3)
-	probe('bad100', {}, { 'peer4', 'peer2', 'ap32' }, 4)
-elseif phase == 'reassign' then probe('peer1', { 'peer2', 'ap8', 'ap4v8' }, { 'ap32', 'ap4v32', 'bad8' }, 1)
-elseif phase == 'disable' then probe('peer1', {}, { 'peer2', 'peer3', 'ap8', 'ap32', 'peer4' }, 1)
+	-- Every socket is on Jangala and emits untagged frames.
+	probe('peer1', { 'peer2', 'peer3', 'peer4' }, { 'ap8', 'ap32', 'ap4v8', 'ap4v32' }, 1)
+	probe('peer2', { 'peer1', 'peer3', 'peer4' }, { 'bad8', 'ap8', 'ap32', 'ap4v32' }, 2)
+	probe('peer3', { 'peer1', 'peer2', 'peer4' }, { 'ap4v8', 'ap4v32' }, 3)
+	probe('bad100', {}, { 'peer2', 'peer3', 'peer4' }, 4)
+	probe('ap8', {}, { 'peer1', 'peer2', 'peer4' }, 5)
+elseif phase == 'reassign' then
+	probe('peer1', { 'br-ports.8' }, { 'peer2', 'peer3', 'peer4' }, 1)
+	probe('br-ports.8', { 'peer1' }, { 'peer2', 'peer3', 'peer4' }, 2)
+	probe('peer2', { 'peer3', 'peer4' }, { 'peer1', 'br-ports.8' }, 3)
+	probe('bad8', {}, { 'peer1', 'peer3', 'peer4', 'br-ports.8' }, 4)
+elseif phase == 'disable' then
+	probe('peer1', {}, { 'peer2', 'peer3', 'peer4' }, 1)
+	probe('peer2', { 'peer3', 'peer4' }, { 'peer1' }, 2)
 else error('unknown phase') end
 for _, fd in pairs(descriptors) do C.close(fd) end
 print('GetBox DSA packet forwarding/isolation: ' .. phase .. ' passed')

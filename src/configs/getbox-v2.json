@@ -85,18 +85,18 @@
       "schema": "devicecode.config/net/1",
       "version": 1,
       "product": "getbox-v2",
-      "description": "Get Box V2 (MT7981) config, laid out like Get Box V1: the front LAN ports and the main Wi-Fi bridged into the jng segment, an empty adm bridge, wired WAN on eth1 and one GSM-sourced modem uplink, using explicit interfaces instead of a VLAN trunk.",
+      "description": "Four untagged LAN ports on Jangala, separate wired WAN and one cellular uplink.",
       "segments": {
         "jng": {
           "name": "Jangala Network",
-          "kind": "user",
+          "kind": "system",
           "protected": true,
           "user_editable": false,
           "purpose": "user_access",
           "addressing": {
             "ipv4": {
               "mode": "static",
-              "cidr": "172.28.32.1/24"
+              "cidr": "172.28.1.1/24"
             }
           },
           "dhcp": {
@@ -113,7 +113,7 @@
             "domain": "getbox.home"
           },
           "firewall": {
-            "zone": "lan_rst"
+            "zone": "lan"
           },
           "shaping": {
             "host_default": {
@@ -142,35 +142,6 @@
             "id": 32
           }
         },
-        "adm": {
-          "name": "Admin Network",
-          "kind": "system",
-          "protected": true,
-          "user_editable": false,
-          "purpose": "admin_network",
-          "addressing": {
-            "ipv4": {
-              "mode": "static",
-              "cidr": "172.28.8.1/24"
-            }
-          },
-          "dhcp": {
-            "enabled": true,
-            "start": 10,
-            "limit": 240,
-            "lease_time": "12h"
-          },
-          "dns": {
-            "local_server": true,
-            "domain": "getbox.home"
-          },
-          "firewall": {
-            "zone": "lan"
-          },
-          "vlan": {
-            "id": 8
-          }
-        },
         "wan": {
           "name": "Wired Internet",
           "kind": "wan",
@@ -190,32 +161,6 @@
             "zone": "wan"
           },
           "dns": {}
-        },
-        "int": {
-          "name": "Internal Network",
-          "kind": "system",
-          "protected": true,
-          "user_editable": false,
-          "purpose": "internal_services",
-          "vlan": {
-            "reserved": "internal"
-          },
-          "addressing": {
-            "ipv4": {
-              "mode": "static",
-              "cidr": "172.28.100.1/24"
-            }
-          },
-          "dhcp": {
-            "enabled": true,
-            "start": 10,
-            "limit": 240,
-            "lease_time": "12h"
-          },
-          "dns": {},
-          "firewall": {
-            "zone": "lan"
-          }
         }
       },
       "interfaces": {
@@ -225,12 +170,6 @@
           "segment": "jng",
           "members": []
         },
-        "adm": {
-          "kind": "bridge",
-          "role": "lan",
-          "segment": "adm",
-          "members": []
-        },
         "wan": {
           "kind": "direct",
           "role": "wan",
@@ -238,12 +177,6 @@
           "endpoint": {
             "ifname": "eth1"
           }
-        },
-        "int": {
-          "kind": "bridge",
-          "role": "lan",
-          "segment": "int",
-          "members": []
         }
       },
       "addressing": {},
@@ -270,10 +203,10 @@
         "records": {
           "config.getbox.home": {
             "name": "config.getbox.home",
-            "address": "172.28.8.1"
+            "address": "172.28.1.1"
           }
         },
-        "loopback_segment": "int"
+        "loopback_segment": "jng"
       },
       "dhcp": {
         "enabled": true,
@@ -304,21 +237,11 @@
             "forward": "REJECT",
             "masq": 1,
             "mtu_fix": 1
-          },
-          "lan_rst": {
-            "input": "REJECT",
-            "output": "ACCEPT",
-            "forward": "REJECT"
           }
         },
         "policies": {
           "lan_to_wan_1": {
             "from": "lan",
-            "to": "wan",
-            "action": "allow"
-          },
-          "lan_rst_to_wan_1": {
-            "from": "lan_rst",
             "to": "wan",
             "action": "allow"
           }
@@ -357,21 +280,6 @@
             "dest": "lan",
             "proto": "udp",
             "dest_port": "500",
-            "target": "ACCEPT"
-          },
-          "Allow_DHCP_request_RST": {
-            "name": "Allow DHCP request (RST)",
-            "src": "lan_rst",
-            "proto": "udp",
-            "src_port": "67-68",
-            "dest_port": "67-68",
-            "target": "ACCEPT"
-          },
-          "Allow_DNS_queries_RST": {
-            "name": "Allow DNS queries (RST)",
-            "src": "lan_rst",
-            "proto": "tcp udp",
-            "dest_port": "53",
             "target": "ACCEPT"
           }
         }
@@ -469,21 +377,6 @@
       "metadata": {},
       "wired": {
         "bridge": "br-ports"
-      },
-      "vlan_policy": {
-        "reserved": {
-          "internal": 100
-        },
-        "ranges": {
-          "user": {
-            "from": 1,
-            "to": 99
-          },
-          "system": {
-            "from": 100,
-            "to": 399
-          }
-        }
       }
     }
   },
@@ -493,10 +386,10 @@
       "schema": "devicecode.config/wired/1",
       "version": 1,
       "product": "getbox-v2",
-      "description": "DSA LAN: Jangala access, Admin access, two AP trunks; separate WAN.",
+      "description": "Four untagged Jangala access ports and a separate wired WAN; no tagged LAN trunks.",
       "surfaces": {
         "lan-1": {
-          "name": "Jangala",
+          "name": "LAN 1",
           "kind": "ethernet-port",
           "role": "external-port",
           "attachment": {
@@ -505,38 +398,30 @@
           }
         },
         "lan-2": {
-          "name": "Admin",
+          "name": "LAN 2",
           "kind": "ethernet-port",
           "role": "external-port",
           "attachment": {
             "mode": "access",
-            "segment": "adm"
+            "segment": "jng"
           }
         },
         "lan-3": {
-          "name": "AP 1",
+          "name": "LAN 3",
           "kind": "ethernet-port",
           "role": "external-port",
           "attachment": {
-            "mode": "trunk",
-            "native_segment": "int",
-            "segments": [
-              "adm",
-              "jng"
-            ]
+            "mode": "access",
+            "segment": "jng"
           }
         },
         "lan-4": {
-          "name": "AP 2",
+          "name": "LAN 4",
           "kind": "ethernet-port",
           "role": "external-port",
           "attachment": {
-            "mode": "trunk",
-            "native_segment": "int",
-            "segments": [
-              "adm",
-              "jng"
-            ]
+            "mode": "access",
+            "segment": "jng"
           }
         },
         "wan": {

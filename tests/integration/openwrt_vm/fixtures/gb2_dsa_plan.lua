@@ -8,7 +8,11 @@ local intent = assert(require('services.net.config').normalise(doc.net))
 intent = require('services.net.intent_realiser').realise(intent, {})
 local wired = assert(require('services.wired.config').normalise(doc.wired))
 local assembly = assert(require('services.device.config').to_catalogue(doc.device)).assembly
-if arg[1] == 'reassign' then wired.surfaces['lan-1'].attachment.segment = 'adm' end
+if arg[1] == 'reassign' then
+	-- Test-only destination: the product has only the Jangala LAN.
+	intent.segments.probe = { kind = 'user', vlan = { id = 8 } }
+	wired.surfaces['lan-1'].attachment.segment = 'probe'
+end
 if arg[1] == 'disable' then wired.surfaces['lan-1'].enabled = false end
 local layout = assert(require('services.wired.layout').bind(wired, assembly))
 intent = assert(require('services.net.wired_layout').compile(intent, layout))
