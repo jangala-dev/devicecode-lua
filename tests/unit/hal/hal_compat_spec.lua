@@ -818,6 +818,98 @@ function T.capability_no_reply_is_completed_by_hal_control_timeout()
 	end, { timeout = 2.0 })
 end
 
+local function check_network_control_deadline(spec)
+	runfibers.run_auto(function(scope)
+		local mgr = new_capability_manager{
+			name = 'network_deadline_mgr',
+			cap_class = 'network-config',
+			cap_id = 'main',
+			apply_mode = 'op',
+			offerings = { spec.verb },
+			no_reply = spec.no_reply,
+			reply_fn = function()
+				fibers.perform(require('fibers.sleep').sleep_op(spec.delay_s))
+				return true, { ok = true, verified = true }
+			end,
+		}
+		with_real_hal(scope, {
+			['services.hal.managers.filesystem'] = new_bootstrap_filesystem_manager(),
+			['services.hal.managers.network_deadline_mgr'] = mgr,
+		}, function(bus)
+			bus:connect():retain({ 'cfg', 'hal' }, {
+				data = { schema = 'devicecode.config/hal/1', network_deadline_mgr = {} },
+			})
+			local listener = cap_sdk.new_curated_cap_listener(bus:connect(), 'network-config', 'main')
+			local ref = assert(fibers.perform(listener:wait_for_cap_op()))
+			local started = fibers.now()
+			local reply, err = fibers.perform(ref:call_control_op(spec.verb, {}, { timeout = false }))
+			local elapsed = fibers.now() - started
+			assert(reply, tostring(err))
+			assert(reply.ok == spec.expected_ok, 'unexpected HAL result after ' .. tostring(elapsed) .. 's')
+			if spec.expected_ok then
+				assert(reply.reason.verified == true, 'must return the actual apply result')
+			else
+				assert(tostring(reply.reason):match('timeout'))
+			end
+			assert(elapsed >= spec.min_s and elapsed < spec.max_s, 'unexpected control deadline: ' .. tostring(elapsed))
+			listener:close()
+		end, spec.hal_opts)
+	end, { timeout = spec.max_s + 1 })
+end
+
+function T.network_apply_can_finish_after_generic_control_deadline()
+	-- A superseded activation can still be draining when the next apply arrives.
+	check_network_control_deadline({ verb = 'apply', delay_s = 45, expected_ok = true, min_s = 45, max_s = 46 })
+end
+
+function T.network_apply_waits_for_superseded_activation_to_drain()
+	runfibers.run_auto(function(scope)
+		local mgr = new_capability_manager{
+			name = 'network_drain_mgr', cap_class = 'network-config', cap_id = 'main',
+			apply_mode = 'op', offerings = { 'apply' },
+			reply_fn = function(req)
+				fibers.perform(require('fibers.sleep').sleep_op(25))
+				return true, { ok = true, generation = req.opts.generation }
+			end,
+		}
+		with_real_hal(scope, {
+			['services.hal.managers.filesystem'] = new_bootstrap_filesystem_manager(),
+			['services.hal.managers.network_drain_mgr'] = mgr,
+		}, function(bus)
+			bus:connect():retain({ 'cfg', 'hal' }, {
+				data = { schema = 'devicecode.config/hal/1', network_drain_mgr = {} },
+			})
+			local listener = cap_sdk.new_curated_cap_listener(bus:connect(), 'network-config', 'main')
+			local ref = assert(fibers.perform(listener:wait_for_cap_op()))
+			local first, first_err = fibers.perform(ref:call_control_op('apply', { generation = 1 }, { timeout = 0.05 }))
+			assert(first == nil and tostring(first_err):match('timeout'))
+			assert(#mgr.calls == 1, 'first activation must be running before superseding it')
+			local started = fibers.now()
+			local second, err = fibers.perform(ref:call_control_op('apply', { generation = 2 }, { timeout = false }))
+			assert(second and second.ok, tostring(err or (second and second.reason)))
+			assert(second.reason.generation == 2, 'must receive the new result rather than the abandoned reply')
+			assert(fibers.now() - started > 30, 'test must include the earlier activation drain')
+			assert(#mgr.calls == 2)
+			listener:close()
+		end)
+	end, { timeout = 51 })
+end
+
+function T.network_apply_still_has_bounded_control_deadline()
+	check_network_control_deadline({ verb = 'apply', no_reply = true, expected_ok = false, min_s = 120, max_s = 121 })
+end
+
+function T.other_network_controls_keep_default_deadline()
+	check_network_control_deadline({ verb = 'validate', no_reply = true, expected_ok = false, min_s = 30, max_s = 31 })
+end
+
+function T.explicit_hal_control_timeout_still_applies_to_network_apply()
+	check_network_control_deadline({
+		verb = 'apply', no_reply = true, expected_ok = false, min_s = 0.02, max_s = 0.03,
+		hal_opts = { control_timeout_s = 0.02 },
+	})
+end
+
 function T.strict_manager_contract_requires_terminate_and_fault_op()
 	run_real_fibers.run(function(scope)
 		local fs_manager = new_bootstrap_filesystem_manager()
