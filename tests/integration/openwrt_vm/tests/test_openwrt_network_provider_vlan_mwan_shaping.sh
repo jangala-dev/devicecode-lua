@@ -143,9 +143,14 @@ if not dns then fail('per-segment dnsmasq for ads not found') end
 eq(dns.cachesize, '1000', 'dns cache size')
 local addnhosts = dns.addnhosts
 if type(addnhosts) == 'table' then eq(addnhosts[1], '/tmp/devicecode-dns-hosts/ads.hosts', 'segment host file') else eq(addnhosts, '/tmp/devicecode-dns-hosts/ads.hosts', 'segment host file') end
-local addresses = dns.address
-local address_s = type(addresses) == 'table' and table.concat(addresses, ' ') or tostring(addresses)
-if not address_s:find('/config.bigbox.home/192.168.10.1', 1, true) then fail('dns address record not applied: '..address_s) end
+if dns.address ~= nil then fail('static names must render as hostrecord, not address') end
+local has_record = false
+for _, sec in pairs(c:get_all('dhcp') or {}) do
+  if type(sec) == 'table' and sec['.type'] == 'hostrecord' and sec.instance == dns_sec then
+    if sec.name == 'config.bigbox.home' and sec.ip == '192.168.10.1' then has_record = true end
+  end
+end
+if not has_record then fail('dns address record not applied') end
 eq(c:get('dhcp', 'host_unifi'), 'host', 'dhcp reservation')
 eq(c:get('firewall', 'rule_allow_dns'), 'rule', 'firewall rule')
 eq(c:get('firewall', 'defaults', 'synflood_protect'), '1', 'firewall synflood default')

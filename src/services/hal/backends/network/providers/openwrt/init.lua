@@ -598,14 +598,18 @@ local function dns_records_for_segment(dns, seg_id)
 		if rec.segment ~= nil and rec.segment ~= seg_id then return end
 		if rec.segments ~= nil and not list_contains(rec.segments, seg_id) then return end
 		if not dns_address_literal(addr) then return end
-		out[#out + 1] = '/' .. name .. '/' .. addr
+		out[#out + 1] = { name = name, ip = addr }
 	end
 	if #records > 0 then
 		for i = 1, #records do add_record(tostring(i), records[i]) end
 	else
 		for _, rid in ipairs(sorted_keys(records)) do add_record(rid, records[rid]) end
 	end
-	table.sort(out)
+	-- Sorted as the old '/name/ip' address= strings were, which the
+	-- dnsmasq instance names are derived from.
+	table.sort(out, function(a, b)
+		return '/' .. a.name .. '/' .. a.ip < '/' .. b.name .. '/' .. b.ip
+	end)
 	return out
 end
 
@@ -1038,7 +1042,10 @@ local function dns_effective_for_segment(dns, dhcp, seg_id, seg)
 	local wants_dns = dns.enabled ~= false and seg_dns.enabled ~= false and (dh.enabled == true or seg_dns.local_server == true or seg_dns['local'] == true or #host_ids > 0)
 	if not wants_dns then return nil end
 	local addnhosts, addnmounts = resolve_host_file_sources(dns, seg)
-	local addresses = dns_records_for_segment(dns, seg_id)
+	local records = dns_records_for_segment(dns, seg_id)
+	local record_keys = {}
+	-- Same form as the old address= values, so instance names stay stable.
+	for i = 1, #records do record_keys[i] = '/' .. records[i].name .. '/' .. records[i].ip end
 	local domain = seg_dns.domain or dns.domain
 	local upstreams = canonical_list(dns.upstreams or {})
 	local label = #host_ids > 0 and table.concat(host_ids, '_') or 'standard'
@@ -1047,7 +1054,7 @@ local function dns_effective_for_segment(dns, dhcp, seg_id, seg)
 		list_key(upstreams),
 		list_key(addnhosts),
 		list_key(addnmounts),
-		list_key(addresses),
+		list_key(record_keys),
 		tostring(dns.domainneeded ~= false),
 		tostring(dns.boguspriv ~= false),
 		tostring(dns.localservice ~= false),
@@ -1059,7 +1066,7 @@ local function dns_effective_for_segment(dns, dhcp, seg_id, seg)
 		upstreams = upstreams,
 		addnhosts = addnhosts,
 		addnmounts = addnmounts,
-		addresses = addresses,
+		records = records,
 		cachesize = is_plain_table(dns.cache) and dns.cache.size or nil,
 		authoritative = (is_plain_table(dhcp.defaults) and dhcp.defaults.authoritative),
 	}
@@ -1129,7 +1136,17 @@ local function build_dhcp_changes(intent, name_ctx, segment_to_ifaces)
 		end
 		if #g.addnhosts > 0 then set_option(changes, 'dhcp', dnssec, 'addnhosts', g.addnhosts) end
 		if #g.addnmounts > 0 then set_option(changes, 'dhcp', dnssec, 'addnmount', g.addnmounts) end
-		if #g.addresses > 0 then set_option(changes, 'dhcp', dnssec, 'address', g.addresses) end
+		-- host-record, not address=: with address=/name/ipv4, dnsmasq answers the
+		-- name's AAAA query with NXDOMAIN, and clients such as macOS then treat the
+		-- whole name as missing. host-record answers AAAA with NODATA.
+		for i = 1, #g.records do
+			local rec = g.records[i]
+			local rsec = name_ctx:section('hostrecord', dnssec .. '_' .. rec.name .. '_' .. rec.ip)
+			add_section(changes, known, 'dhcp', rsec, 'hostrecord')
+			set_option(changes, 'dhcp', rsec, 'instance', dnssec)
+			set_option(changes, 'dhcp', rsec, 'name', rec.name)
+			set_option(changes, 'dhcp', rsec, 'ip', rec.ip)
+		end
 		g.instance = dnssec
 	end
 
