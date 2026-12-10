@@ -983,6 +983,57 @@ function tests.test_bigbox_net_intent_still_renders_openwrt_segment_trunk_indepe
 	end)
 end
 
+function tests.test_static_dns_names_render_as_host_records_per_dnsmasq_instance()
+	fibers.run(function()
+		local cjson = require 'cjson.safe'
+		local text = ok(read_project_file('src/configs/bigbox-ss.json'))
+		local doc = ok(cjson.decode(text), 'bigbox config must decode')
+		local ss_intent = ok(net_config.normalise(doc.net, { generation = 1 }))
+		local provider = ok(provider_loader.new({
+			provider = 'openwrt',
+			allow_fake_uci = true,
+			platform = { segment_trunk = { ifname = 'eth0' } },
+		}, {}))
+		local plan = fibers.perform(provider:plan_op({ intent = ss_intent }))
+		eq(plan.ok, true)
+		local changes = plan.plan and plan.plan.raw_changes and plan.plan.raw_changes.dhcp or {}
+		local instances, records = {}, {}
+		for _, ch in ipairs(changes) do
+			if ch.option == 'address' then fail('address= answers AAAA with NXDOMAIN; use host-record') end
+			if ch.value == nil and ch.option == 'dnsmasq' then instances[#instances + 1] = ch.section end
+			if ch.value == nil and ch.option == 'hostrecord' then records[ch.section] = {} end
+		end
+		for _, ch in ipairs(changes) do
+			if records[ch.section] and ch.value ~= nil then records[ch.section][ch.option] = ch.value end
+		end
+		ok(#instances >= 3, 'adm, jan and int dnsmasq instances expected')
+		for _, inst in ipairs(instances) do
+			local found = false
+			for _, r in pairs(records) do
+				if r.instance == inst and r.name == 'config.bigbox.home' and r.ip == '172.28.8.1' then found = true end
+			end
+			ok(found, 'config.bigbox.home host record expected for instance ' .. inst)
+		end
+
+		-- Read the rendered package back as the observed snapshot does.
+		local pkg = {}
+		for _, ch in ipairs(changes) do
+			if ch.value == nil then
+				pkg[ch.section] = { ['.type'] = ch.option }
+			else
+				pkg[ch.section][ch.option] = ch.value
+			end
+		end
+		local observed = openwrt_provider._test.snapshot_from_packages({ dhcp = pkg })
+		local rec = observed.dns.records['config.bigbox.home']
+		ok(rec, 'observed snapshot should report config.bigbox.home')
+		eq(rec.address, '172.28.8.1')
+		ok(pkg[rec.source] and pkg[rec.source]['.type'] == 'dnsmasq', 'record source should be its dnsmasq instance')
+		ok(#rec.interfaces > 0, 'record should carry its instance interfaces')
+		provider:terminate('test complete')
+	end)
+end
+
 function tests.test_segment_shaping_compiles_budgeted_peak_layout()
 	fibers.run(function()
 		local batch_text = {}

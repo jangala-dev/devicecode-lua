@@ -272,10 +272,15 @@ assert_list(dns.server, { '1.1.1.1', '8.8.8.8' }, 'dns upstreams')
 eq(dns.cachesize, '1000', 'dns cache size')
 local addnhosts = dns.addnhosts
 if type(addnhosts) == 'table' then eq(addnhosts[1], '/tmp/devicecode-dns-hosts/ads.hosts', 'dns host file') else eq(addnhosts, '/tmp/devicecode-dns-hosts/ads.hosts', 'dns host file') end
-local addresses = dns.address
-local address_s = type(addresses) == 'table' and table.concat(addresses, ' ') or tostring(addresses)
-if not address_s:find('/config.bigbox.home/192.168.10.1', 1, true) then fail('dns record missing: ' .. address_s) end
-if address_s:find('$UNIFI-ADDRESS', 1, true) then fail('invalid dns record was emitted: ' .. address_s) end
+if dns.address ~= nil then fail('static names must render as hostrecord, not address') end
+local has_record = false
+for _, sec in pairs(all('dhcp')) do
+  if type(sec) == 'table' and sec['.type'] == 'hostrecord' then
+    if sec.ip == '$UNIFI-ADDRESS' then fail('invalid dns record was emitted') end
+    if sec.instance == dns_sec and sec.name == 'config.bigbox.home' and sec.ip == '192.168.10.1' then has_record = true end
+  end
+end
+if not has_record then fail('dns record missing') end
 
 local _dhcp_sec, dhcp_lan = section_by_name('dhcp', name_ctx:section('dhcp', 'lan'), 'dhcp')
 eq(dhcp_lan.interface, 'lan', 'dhcp interface')
