@@ -1570,6 +1570,7 @@ end
 function tests.zzz_post_spawn_lease_retirement_failure_is_owned_and_contained()
 	with_session(function(box)
 		local start_error, negative_signals = nil, 0
+		local payload_marker = box.artifacts .. '/provisional-payload-ran'
 		auth.with_password_fd('injected credential', function(_, lease)
 			local close_lease, parse_stat, kill = auth.close_lease, process.parse_proc_stat, signals.kill
 			local injected = false
@@ -1587,7 +1588,7 @@ function tests.zzz_post_spawn_lease_retirement_failure_is_owned_and_contained()
 				if pid < 0 then negative_signals = negative_signals + 1 end
 				return kill(pid, signal)
 			end
-			local ok, err = pcall(box.process.start, box.process, 'sleep 0.1',
+			local ok, err = pcall(box.process.start, box.process, 'touch ' .. quote(payload_marker),
 				box.artifacts .. '/provisional.log', nil, { inherit_fds = { lease } })
 			auth.close_lease, process.parse_proc_stat, signals.kill = close_lease, parse_stat, kill
 			assert(not ok, 'Injected lease retirement unexpectedly succeeded')
@@ -1601,6 +1602,23 @@ function tests.zzz_post_spawn_lease_retirement_failure_is_owned_and_contained()
 		equal(record.status, 'provisional')
 		equal(record.identity, nil)
 		equal(box.process.tombstone[owned_pid], nil)
+		local function wait_until_contained()
+			local deadline = process.now() + 1
+			repeat
+				local status = process.classify_group(owned_pid)
+				if status == 'ABSENT' or status == 'ZOMBIES_ONLY' then return true end
+				process.pause(0.02)
+			until process.now() >= deadline
+			return false
+		end
+		local contained = wait_until_contained()
+		if not contained then
+			-- Let the harmless fixture command exit if this regresses.
+			util.write(record.release_path, '')
+			wait_until_contained()
+		end
+		assert(contained, 'Unreleased provisional launch continued polling')
+		assert(not stat.stat(payload_marker), 'Cancelled provisional launch executed its payload')
 	end)
 end
 

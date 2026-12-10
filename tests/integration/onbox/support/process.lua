@@ -844,16 +844,18 @@ end
 local function legacy_start(command, log_path, input_fd, ready_path, release_path)
 	assert(type(input_fd) == 'number' and input_fd >= 0 and input_fd == math.floor(input_fd),
 		'Invalid legacy input descriptor')
-	local inner = 'umask 077; printf ready > ' .. M.quote(ready_path) .. ' || exit 125'
-		.. '; while test ! -e ' .. M.quote(release_path) .. '; do sleep 0.01; done; exec sh -c '
-		.. M.quote(command)
+	local ready = M.quote(ready_path)
+	local inner = 'umask 077; printf ready > ' .. ready .. ' || exit 125'
+		.. '; while test -f ' .. ready .. '; do '
+		.. 'if test -e ' .. M.quote(release_path) .. '; then exec sh -c ' .. M.quote(command) .. '; fi; '
+		.. 'sleep 0.01; done; exit 125'
 	local shell = 'setsid sh -c ' .. M.quote(inner) .. ' > ' .. M.quote(log_path)
 		.. ' 2>&1 < ' .. M.quote('/proc/self/fd/' .. tostring(input_fd))
 		.. ' & onbox_pid=$!; onbox_attempt=0; '
-		.. 'while test "$(cat ' .. M.quote(ready_path) .. ' 2>/dev/null)" != ready '
+		.. 'while test "$(cat ' .. ready .. ' 2>/dev/null)" != ready '
 		.. '&& kill -0 "$onbox_pid" 2>/dev/null; do '
 		.. 'onbox_attempt=$((onbox_attempt + 1)); test "$onbox_attempt" -le 200 || break; sleep 0.01; done; '
-		.. 'test "$(cat ' .. M.quote(ready_path) .. ' 2>/dev/null)" = ready || exit 1; echo "$onbox_pid"'
+		.. 'test "$(cat ' .. ready .. ' 2>/dev/null)" = ready || exit 1; echo "$onbox_pid"'
 	local pipe = assert(io.popen(shell, 'r'))
 	local pid = tonumber(pipe:read('*l'))
 	pipe:close()
@@ -937,6 +939,8 @@ function Process:start(command, log_path, input_path, opts)
 				assert(unistd.rmdir(workspace))
 			end)
 			if not contained then
+				-- Cancel a gate that is still waiting without signalling an unverified PID.
+				os.remove(ready_path)
 				self:_poison(contain_err)
 				errors[#errors + 1] = 'Provisional process retained: ' .. tostring(contain_err)
 			end
