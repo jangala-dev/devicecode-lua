@@ -216,8 +216,7 @@ local function record_result(self, result, groups)
 		result.status = status
 		return publish_observation(self, result)
 	end
-	self.observation = self.observation or {}
-	self.observation.status = copy(status)
+	self.observation = merge_observation(self.observation, { status = status })
 	return emit_status(self, status)
 end
 
