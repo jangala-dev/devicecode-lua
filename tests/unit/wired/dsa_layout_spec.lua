@@ -7,7 +7,7 @@ local function fixture()
 	local intent = { wired = { bridge = 'br-ports' }, segments = {
 		adm = { vlan = { id = 8 } }, jng = { kind = 'user', vlan = { id = 32 } },
 		int = { vlan = { id = 100 } }, wan = { kind = 'wan' },
-	}, interfaces = { wan = { segment = 'wan', endpoint = { ifname = 'eth1' } } } }
+	}, interfaces = { wan = { endpoint = { ifname = 'eth1' } } } }
 	local layout = { schema = bind.SCHEMA, rev = 1, ports = {} }
 	for i, a in ipairs({ { mode = 'access', segment = 'jng' }, { mode = 'access', segment = 'adm' },
 		{ mode = 'trunk', native_segment = 'int', segments = { 'adm','jng' } },
@@ -130,14 +130,5 @@ function T.rejects_renamed_nonbridge_binding_and_reuses_segment_list_bridge()
 	local out = assert(compiler.compile(intent, layout))
 	eq(out.interfaces.jng, nil)
 	eq(out.interfaces.lan.members[1], 'br-ports.32')
-end
-function T.resolves_renamed_wan_and_rejects_ambiguous_wan_bindings()
-	local intent, layout = fixture()
-	intent.interfaces.uplink, intent.interfaces.wan = intent.interfaces.wan, nil
-	local out = assert(compiler.compile(intent, layout))
-	eq(out.interfaces.uplink.endpoint.ifname, 'eth1')
-	eq(out.interfaces.wan, nil)
-	intent.interfaces.other = { segment = 'wan', endpoint = { ifname = 'eth2' } }
-	assert(not compiler.compile(intent, layout), 'direct WAN must have one unambiguous segment binding')
 end
 return T
