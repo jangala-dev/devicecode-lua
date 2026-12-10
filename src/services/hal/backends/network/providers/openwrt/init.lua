@@ -18,6 +18,8 @@ local speedtest_mod = require 'services.hal.backends.network.providers.openwrt.s
 local names_mod = require 'services.hal.backends.network.providers.openwrt.names'
 local mdns_mod = require 'services.hal.backends.network.providers.openwrt.mdns_repeater'
 local hal_types = require 'services.hal.types.core'
+local dsa_observation = require 'services.hal.backends.wired.dsa_observation'
+local wired_command = require 'services.hal.backends.wired.command'
 
 local perform = fibers.perform
 local M = {}
@@ -927,6 +929,25 @@ local function build_network_changes(intent, provider_config, name_ctx)
 	add_section(changes, known, 'network', 'globals', 'globals')
 	set_option(changes, 'network', 'globals', 'ula_prefix', ((intent.addressing or {}).ipv6 or {}).ula_prefix or 'auto')
 
+	-- DSA joins the existing network transaction; there is no second UCI writer.
+	if intent.switch then
+		local sw = intent.switch
+		add_section(changes, known, 'network', 'dev_wired_switch', 'device')
+		set_option(changes, 'network', 'dev_wired_switch', 'name', sw.bridge)
+		set_option(changes, 'network', 'dev_wired_switch', 'type', 'bridge')
+		set_option(changes, 'network', 'dev_wired_switch', 'vlan_filtering', '1')
+		set_option(changes, 'network', 'dev_wired_switch', 'bridge_empty', '1')
+		set_option(changes, 'network', 'dev_wired_switch', 'ports', sw.ports)
+		for _, vid in ipairs(sorted_keys(sw.vlans)) do
+			local section = 'wired_vlan_' .. tostring(vid)
+			add_section(changes, known, 'network', section, 'bridge-vlan')
+			set_option(changes, 'network', section, 'device', sw.bridge)
+			set_option(changes, 'network', section, 'vlan', tostring(vid))
+			set_option(changes, 'network', section, 'local', '1')
+			set_option(changes, 'network', section, 'ports', sw.vlans[vid])
+		end
+	end
+
 	local _trunk, base_ifname = platform_segment_trunk(provider_config)
 	local explicit_segment = {}
 	for _, ifid in ipairs(sorted_keys(intent.interfaces or {})) do
@@ -1301,6 +1322,28 @@ local function transaction_records(changes)
 	return records
 end
 
+local function verify_wired_switch(sw, config)
+	local deadline = fibers.now() + 5
+	local err
+	repeat
+		local opts = { timeout_s = math.min(1, math.max(0.01, deadline - fibers.now())),
+			run_command = config.wired_run_command }
+		local text, read_err = wired_command.run({ 'bridge', '-j', 'vlan', 'show' }, opts)
+		local rows, parse_err
+		if text then rows, parse_err = dsa_observation.vlans(text) end
+		local links_text, link_err = wired_command.run({ 'ip', '-j', '-d', 'link', 'show' }, opts)
+		local links, lparse_err
+		if links_text then links, lparse_err = dsa_observation.links(links_text) end
+		if rows and links then
+			local valid, verr = dsa_observation.verify(sw, rows, links)
+			if valid then return true end
+			err = verr
+		else err = read_err or parse_err or link_err or lparse_err end
+		if fibers.now() < deadline then sleep.sleep(0.1) end
+	until fibers.now() >= deadline
+	return nil, 'wired_readback_failed:' .. tostring(err)
+end
+
 local function build_uci_plan(intent, provider_config)
 	local name_ctx = names_mod.allocate(intent, provider_config)
 	local n_changes, n_known, segment_to_ifaces, segment_devices = build_network_changes(intent, provider_config, name_ctx)
@@ -1613,6 +1656,8 @@ function Provider:apply_op(req)
 			packages = packages,
 			rollback = true,
 			reactivate_on_rollback = true,
+			verify = intent.switch and (not self.config.allow_fake_uci or self.config.wired_run_command)
+				and function() return verify_wired_switch(intent.switch, self.config) end or nil,
 		}, {
 			cancel_op = req and req.cancel_op,
 			trace = {

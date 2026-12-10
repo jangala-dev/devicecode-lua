@@ -703,4 +703,28 @@ function tests.test_cancellation_reports_rollback_failure()
 	end)
 end
 
+function tests.test_post_activation_readback_failure_rolls_back_and_reactivates()
+	run_virtual_fibers.run_auto(function(scope)
+		local commits, restarts, verified = 0, 0, false
+		local cursor = fake_cursor({})
+		cursor.get_all = function()
+			return { lan = section_record('lan', 'interface', 0, false,
+				{ proto = commits == 1 and 'new' or 'original' }) }
+		end
+		cursor.reorder = function() return true end
+		cursor.commit = function() commits = commits + 1; return true end
+		local mgr = ok(uci_manager.new({ cursor = cursor, run_cmd = function()
+			restarts = restarts + 1; return true end }))
+		ok(mgr:start(scope))
+		local result = fibers.perform(mgr:transaction_op({ records = { cancellable_record('new') },
+			reactivate_on_rollback = true, verify = function()
+				eq(commits, 1); eq(restarts, 1); verified = true
+				return nil, 'wrong native VLAN'
+			end }))
+		eq(verified, true); eq(result.ok, false); eq(result.failed_step, 'verify')
+		eq(result.rollback.ok, true); eq(result.rollback.reactivated, true)
+		eq(commits, 2); eq(restarts, 2)
+	end)
+end
+
 return tests

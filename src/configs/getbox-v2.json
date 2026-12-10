@@ -23,91 +23,28 @@
       "wired": {
         "providers": {
           "gbv2-local-wired": {
-            "provider": "static",
-            "mode": "read_only",
+            "provider": "openwrt_dsa",
+            "bridge": "br-ports",
+            "ports": [
+              "lan1",
+              "lan2",
+              "lan3",
+              "lan4",
+              "eth1"
+            ],
+            "timeout_s": 3,
             "poll": {
-              "static": {
+              "fast": {
+                "interval_s": 5,
+                "groups": [
+                  "panel"
+                ]
+              },
+              "medium": {
                 "interval_s": 30,
                 "groups": [
-                  "snapshot"
+                  "vlan"
                 ]
-              }
-            },
-            "surfaces": {
-              "lan1": {
-                "provider_surface_id": "lan1",
-                "kind": "switch-port",
-                "capabilities": {
-                  "trunk": false,
-                  "access": true,
-                  "poe": false
-                },
-                "link": {
-                  "state": "unknown"
-                },
-                "attachment": {
-                  "mode": "access"
-                }
-              },
-              "lan2": {
-                "provider_surface_id": "lan2",
-                "kind": "switch-port",
-                "capabilities": {
-                  "trunk": false,
-                  "access": true,
-                  "poe": false
-                },
-                "link": {
-                  "state": "unknown"
-                },
-                "attachment": {
-                  "mode": "access"
-                }
-              },
-              "lan3": {
-                "provider_surface_id": "lan3",
-                "kind": "switch-port",
-                "capabilities": {
-                  "trunk": false,
-                  "access": true,
-                  "poe": false
-                },
-                "link": {
-                  "state": "unknown"
-                },
-                "attachment": {
-                  "mode": "access"
-                }
-              },
-              "lan4": {
-                "provider_surface_id": "lan4",
-                "kind": "switch-port",
-                "capabilities": {
-                  "trunk": false,
-                  "access": true,
-                  "poe": false
-                },
-                "link": {
-                  "state": "unknown"
-                },
-                "attachment": {
-                  "mode": "access"
-                }
-              },
-              "eth1": {
-                "provider_surface_id": "eth1",
-                "kind": "direct-nic",
-                "capabilities": {
-                  "trunk": false,
-                  "access": true,
-                  "poe": false
-                },
-                "link": {
-                  "state": "unknown"
-                },
-                "attachment": {
-                  "mode": "access"
-                }
               }
             }
           }
@@ -146,7 +83,7 @@
       "schema": "devicecode.config/net/1",
       "version": 1,
       "product": "getbox-v2",
-      "description": "Get Box V2 (MT7981) config, laid out like Get Box V1: the front LAN ports and the main Wi-Fi bridged into the jng segment, an empty adm bridge, wired WAN on eth1 and one GSM-sourced modem uplink, using explicit interfaces instead of a VLAN trunk.",
+      "description": "Four untagged LAN ports on Jangala, separate wired WAN and one cellular uplink.",
       "segments": {
         "jng": {
           "name": "Jangala Network",
@@ -198,32 +135,9 @@
               "target": "5ms",
               "interval": "100ms"
             }
-          }
-        },
-        "adm": {
-          "name": "Admin Network",
-          "kind": "system",
-          "protected": true,
-          "user_editable": false,
-          "purpose": "admin_network",
-          "addressing": {
-            "ipv4": {
-              "mode": "static",
-              "cidr": "172.28.2.1/24"
-            }
           },
-          "dhcp": {
-            "enabled": true,
-            "start": 10,
-            "limit": 240,
-            "lease_time": "12h"
-          },
-          "dns": {
-            "local_server": true,
-            "domain": "getbox.home"
-          },
-          "firewall": {
-            "zone": "lan"
+          "vlan": {
+            "id": 32
           }
         },
         "wan": {
@@ -252,17 +166,7 @@
           "kind": "bridge",
           "role": "lan",
           "segment": "jng",
-          "members": [
-            "lan1",
-            "lan2",
-            "lan3",
-            "lan4"
-          ]
-        },
-        "adm": {
-          "kind": "bridge",
-          "role": "lan",
-          "segment": "adm"
+          "members": []
         },
         "wan": {
           "kind": "direct",
@@ -468,7 +372,10 @@
           "interval_s": 5
         }
       },
-      "metadata": {}
+      "metadata": {},
+      "wired": {
+        "bridge": "br-ports"
+      }
     }
   },
   "wired": {
@@ -477,7 +384,7 @@
       "schema": "devicecode.config/wired/1",
       "version": 1,
       "product": "getbox-v2",
-      "description": "Four front LAN ports bridged into the jng segment and one wired WAN port; no VLAN trunk.",
+      "description": "Four untagged Jangala access ports and a separate wired WAN; no tagged LAN trunks.",
       "surfaces": {
         "lan-1": {
           "name": "LAN 1",
@@ -526,7 +433,7 @@
         }
       },
       "metadata": {
-        "note": "The internal wwan switch port is deliberately left out until its link is identified."
+        "note": "eth0 is the DSA conduit and wwan is unidentified; neither is a configurable port."
       }
     }
   },
