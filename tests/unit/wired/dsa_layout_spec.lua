@@ -7,7 +7,7 @@ local function fixture()
 	local intent = { wired = { bridge = 'br-ports' }, segments = {
 		adm = { vlan = { id = 8 } }, jng = { kind = 'user', vlan = { id = 32 } },
 		int = { vlan = { id = 100 } }, wan = { kind = 'wan' },
-	}, interfaces = { wan = { endpoint = { ifname = 'eth1' } } } }
+	}, interfaces = { wan = { segment = 'wan', endpoint = { ifname = 'eth1' } } } }
 	local layout = { schema = bind.SCHEMA, rev = 1, ports = {} }
 	for i, a in ipairs({ { mode = 'access', segment = 'jng' }, { mode = 'access', segment = 'adm' },
 		{ mode = 'trunk', native_segment = 'int', segments = { 'adm','jng' } },
@@ -91,5 +91,53 @@ function T.rejects_malformed_handoff_and_unsupported_raw_vlan_overrides()
 	for _, name in ipairs({ 'lo', 'eth2', 'lan3' }) do
 		assert(not compiler.normalise({ bridge = name }), 'bridge must use a dedicated bridge name')
 	end
+end
+function T.resolves_bridge_by_segment_binding_and_preserves_existing_members()
+	local intent, layout = fixture()
+	intent.interfaces.lan = { kind = 'bridge', segment = 'jng', members = { 'wlan0' }, mtu = 1400 }
+	local before = tablex.deep_copy(intent)
+	local out = assert(compiler.compile(intent, layout))
+	eq(out.interfaces.jng, nil)
+	eq(table.concat(out.interfaces.lan.members, ','), 'wlan0,br-ports.32')
+	eq(out.interfaces.lan.mtu, 1400)
+	assert(tablex.deep_equal(before, intent))
+end
+function T.interface_id_can_name_another_segment_without_rebinding_it()
+	local intent, layout = fixture()
+	intent.interfaces.lan = { kind = 'bridge', segment = 'jng' }
+	intent.interfaces.jng = { kind = 'bridge', segment = 'adm' }
+	local out = assert(compiler.compile(intent, layout))
+	eq(out.interfaces.lan.members[1], 'br-ports.32')
+	eq(out.interfaces.jng.segment, 'adm')
+	eq(out.interfaces.jng.members[1], 'br-ports.8')
+	eq(out.interfaces.adm, nil)
+end
+function T.rejects_ambiguous_segment_bindings_and_bridge_name_collisions()
+	local intent, layout = fixture()
+	intent.interfaces.a = { kind = 'bridge', segment = 'jng' }
+	intent.interfaces.b = { kind = 'bridge', segments = { 'jng' } }
+	local out, err = compiler.compile(intent, layout)
+	assert(not out and err == 'ambiguous_wired_segment_interface:jng')
+	intent, layout = fixture()
+	intent.interfaces.jng = { kind = 'bridge', segment = 'adm' }
+	assert(not compiler.compile(intent, layout), 'must not overwrite an interface bound to another segment')
+end
+function T.rejects_renamed_nonbridge_binding_and_reuses_segment_list_bridge()
+	local intent, layout = fixture()
+	intent.interfaces.lan = { kind = 'direct', segment = 'jng', endpoint = { ifname = 'eth2' } }
+	assert(not compiler.compile(intent, layout), 'must not create a duplicate bridge beside a direct binding')
+	intent.interfaces.lan = { kind = 'bridge', segments = { 'jng' }, members = {} }
+	local out = assert(compiler.compile(intent, layout))
+	eq(out.interfaces.jng, nil)
+	eq(out.interfaces.lan.members[1], 'br-ports.32')
+end
+function T.resolves_renamed_wan_and_rejects_ambiguous_wan_bindings()
+	local intent, layout = fixture()
+	intent.interfaces.uplink, intent.interfaces.wan = intent.interfaces.wan, nil
+	local out = assert(compiler.compile(intent, layout))
+	eq(out.interfaces.uplink.endpoint.ifname, 'eth1')
+	eq(out.interfaces.wan, nil)
+	intent.interfaces.other = { segment = 'wan', endpoint = { ifname = 'eth2' } }
+	assert(not compiler.compile(intent, layout), 'direct WAN must have one unambiguous segment binding')
 end
 return T
