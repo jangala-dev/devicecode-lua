@@ -378,7 +378,7 @@ dhcp / dnsmasq
   grouped dnsmasq instances by effective DNS policy
   dns cache size
   upstream DNS servers
-  top-level DNS records as dnsmasq address entries
+  top-level DNS records as hostrecord sections scoped to their dnsmasq instance
   segment content-filter host files through addnhosts/addnmount
   segment-local DHCP pools bound to their dnsmasq instance
   DHCP reservations

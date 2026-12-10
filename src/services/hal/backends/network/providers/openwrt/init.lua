@@ -2167,6 +2167,16 @@ function snapshot_from_packages(packages)
 				local name, ip = tostring(addr):match('^/([^/]+)/([^/]+)$')
 				if name and ip then observed.dns.records[name] = { name = name, address = ip, source = secname, interfaces = interfaces } end
 			end
+		elseif is_plain_table(sec) and sec['.type'] == 'hostrecord' then
+			local inst = is_plain_table(dhcp[sec.instance]) and dhcp[sec.instance] or {}
+			local ips = list_from_uci(sec.ip)
+			for _, name in ipairs(list_from_uci(sec.name)) do
+				if ips[1] then
+					observed.dns.records[name] = {
+						name = name, address = ips[1], source = sec.instance, interfaces = list_from_uci(inst.interface),
+					}
+				end
+			end
 		elseif is_plain_table(sec) and sec['.type'] == 'dhcp' then
 			local seg_id = sec.interface or secname
 			local enabled = sec.ignore ~= '1'
@@ -2765,6 +2775,7 @@ M._test = {
 	install_observer_hooks = install_observer_hooks,
 	mwan3_repair_argv = mwan3_repair_argv,
 	run_for_exit_code = run_for_exit_code,
+	snapshot_from_packages = snapshot_from_packages,
 }
 
 return M

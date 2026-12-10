@@ -1014,6 +1014,22 @@ function tests.test_static_dns_names_render_as_host_records_per_dnsmasq_instance
 			end
 			ok(found, 'config.bigbox.home host record expected for instance ' .. inst)
 		end
+
+		-- Read the rendered package back as the observed snapshot does.
+		local pkg = {}
+		for _, ch in ipairs(changes) do
+			if ch.value == nil then
+				pkg[ch.section] = { ['.type'] = ch.option }
+			else
+				pkg[ch.section][ch.option] = ch.value
+			end
+		end
+		local observed = openwrt_provider._test.snapshot_from_packages({ dhcp = pkg })
+		local rec = observed.dns.records['config.bigbox.home']
+		ok(rec, 'observed snapshot should report config.bigbox.home')
+		eq(rec.address, '172.28.8.1')
+		ok(pkg[rec.source] and pkg[rec.source]['.type'] == 'dnsmasq', 'record source should be its dnsmasq instance')
+		ok(#rec.interfaces > 0, 'record should carry its instance interfaces')
 		provider:terminate('test complete')
 	end)
 end
