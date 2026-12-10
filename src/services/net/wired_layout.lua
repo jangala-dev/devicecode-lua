@@ -81,8 +81,7 @@ function M.compile(intent, layout)
 		devices[dev] = true
 		local access = a.segment and out.segments[a.segment]
 		if access and access.kind == 'wan' then
-			local _, iface, err = segment_interface(out.interfaces, a.segment)
-			if err then return nil, err end
+			local iface = out.interfaces[a.segment]
 			if a.mode ~= 'access' or port.enabled == false or not iface or not iface.endpoint
 				or iface.endpoint.ifname ~= dev then
 				return nil, 'wired_wan_binding_mismatch:' .. id

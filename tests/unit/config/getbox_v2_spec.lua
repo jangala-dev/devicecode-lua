@@ -592,4 +592,17 @@ function T.getbox_v2_renamed_lan_interface_keeps_one_address_and_the_dsa_members
 	end)
 end
 
+function T.getbox_v2_wan_interface_does_not_require_an_optional_segment_binding()
+	local doc = load_doc()
+	doc.net.data.interfaces.wan.segment = nil
+	local intent = realised_intent(doc)
+	fibers.run(function()
+		local provider = openwrt_provider(doc, {})
+		local plan = fibers.perform(provider:plan_op({ intent = intent }))
+		ok(plan.ok, plan.err)
+		eq(section_options(plan.plan.raw_changes.network, 'wan').device, 'eth1')
+		provider:terminate('test done')
+	end)
+end
+
 return T
