@@ -14,6 +14,9 @@ local bus_cleanup = require 'devicecode.support.bus_cleanup'
 local config_watch = require 'devicecode.support.config_watch'
 local tablex = require 'shared.table'
 
+local layout_mod = require 'services.wired.layout'
+local retained_publish = require 'devicecode.support.retained_publish'
+
 local M = {}
 
 local OPERATOR_SETTLE_S = 12
@@ -676,6 +679,8 @@ local function rebuild_derived(snap)
 			availability = { state = 'disabled', reason = 'disabled_by_config' }
 		elseif not p_ok then
 			availability = { state = 'unavailable', reason = p_reason }
+		elseif p_surface and p_surface.availability and p_surface.availability.state ~= 'available' then
+			availability = copy(p_surface.availability)
 		elseif p_surface == nil then
 			availability = { state = 'degraded', reason = 'observed_surface_missing' }
 		end
@@ -848,6 +853,17 @@ end
 
 local function publish(state)
 	local snap = state.model:snapshot()
+	local layout = layout_mod.bind(snap.config_intent, snap.assembly)
+	state.layout_published = state.layout_published or {}
+	local lok, lerr
+	if layout then
+		lok, lerr = retained_publish.retain_if_changed(state.conn, state.layout_published, 'layout',
+			{ 'state', 'wired', 'layout' }, layout)
+	else
+		lok, lerr = retained_publish.unretain_if_present(state.conn, state.layout_published, 'layout',
+			{ 'state', 'wired', 'layout' })
+	end
+	if lok ~= true then return nil, lerr end
 	local ok, err, changed = publisher.publish_dirty_now(state.conn, snap, state.published, state.dirty)
 	if ok ~= true then return nil, err end
 	if (changed or 0) > 0 then
@@ -862,7 +878,10 @@ end
 
 local function apply_config(state, ev)
 	local intent, err = config_mod.normalise(ev and ev.raw or nil, { rev = ev and ev.rev, generation = ev and ev.generation })
-	if not intent then return nil, err end
+	if not intent then
+		if state.svc then state.svc:warn('wired_config_rejected', { err = tostring(err) }) end
+		return true, nil
+	end
 	local before = state.model:snapshot()
 	local _changed, _version, uerr = state.model:update(function (snap)
 		snap.generation = (ev and ev.generation) or (snap.generation + 1)
@@ -978,6 +997,7 @@ function M.build_state(scope, opts)
 		bus_cleanup.unwatch_retained(conn, assembly_watch)
 		bus_cleanup.unwatch_retained(conn, observation_watch)
 		publisher.cleanup_now(conn, state.published)
+		bus_cleanup.unretain(conn, { 'state', 'wired', 'layout' })
 		state.model:terminate('wired_service_stopped')
 	end)
 	return state, nil

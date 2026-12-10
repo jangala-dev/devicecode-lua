@@ -367,6 +367,13 @@ function M.allocate(intent, _provider_config)
 	reserve(ctx, 'logical_interface', 'globals', 'network.globals')
 	reserve(ctx, 'firewall_zone', 'defaults', 'firewall.defaults')
 	reserve(ctx, 'mwan', 'globals', 'mwan3.globals')
+	if intent and intent.switch then
+		reserve(ctx, 'bridge_device', intent.switch.bridge, 'wired switch')
+		reserve(ctx, 'linux_device', intent.switch.bridge, 'wired switch')
+		for vid in pairs(intent.switch.vlans or {}) do
+			reserve(ctx, 'linux_device', intent.switch.bridge .. '.' .. tostring(vid), 'wired VLAN')
+		end
+	end
 	-- Pre-allocate common names to catch deterministic collisions before apply.
 	for _, seg_id in ipairs(sorted_keys((intent or {}).segments)) do
 		ctx:iface(seg_id); ctx:bridge(seg_id); ctx:vlan(seg_id)
