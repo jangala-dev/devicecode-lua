@@ -569,4 +569,27 @@ function T.getbox_v2_switch_bridge_cannot_collide_with_generated_segment_bridge(
 	end)
 end
 
+function T.getbox_v2_renamed_lan_interface_keeps_one_address_and_the_dsa_membership()
+	local doc = load_doc()
+	doc.net.data.interfaces.lan, doc.net.data.interfaces.jng = doc.net.data.interfaces.jng, nil
+	local intent = realised_intent(doc)
+	fibers.run(function()
+		local provider = openwrt_provider(doc, {})
+		local plan = fibers.perform(provider:plan_op({ intent = intent }))
+		ok(plan.ok, plan.err)
+		local net = plan.plan.raw_changes.network
+		eq(list_text(section_options(net, 'dev_bridge_lan').ports), 'br-ports.32')
+		eq(next(section_options(net, 'dev_bridge_jng')), nil, 'no duplicate segment-named bridge')
+		eq(section_options(net, 'lan').ipaddr, '172.28.1.1')
+		local count = 0
+		for _, change in ipairs(net) do
+			if change.option == 'ipaddr' and change.value == '172.28.1.1' then count = count + 1 end
+		end
+		eq(count, 1, 'one LAN address assignment')
+		eq(section_options(plan.plan.raw_changes.dhcp, 'dhcp_jng').interface, 'lan')
+		eq(list_text(section_options(plan.plan.raw_changes.firewall, 'zone_lan').network), 'lan')
+		provider:terminate('test done')
+	end)
+end
+
 return T
