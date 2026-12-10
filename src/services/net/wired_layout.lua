@@ -18,6 +18,22 @@ function M.normalise(value)
 	return { bridge = value.bridge }
 end
 
+-- Interface ids and segment ids are independent; follow the declared binding.
+local function segment_interface(interfaces, segment)
+	local found_id, found
+	for id, iface in pairs(interfaces or {}) do
+		local matches = iface.segment == segment
+		for _, bound in ipairs(iface.segments or {}) do
+			if bound == segment then matches = true end
+		end
+		if matches then
+			if found_id then return nil, nil, 'ambiguous_wired_segment_interface:' .. segment end
+			found_id, found = id, iface
+		end
+	end
+	return found_id, found
+end
+
 function M.compile(intent, layout)
 	if not intent.wired then return tablex.deep_copy(intent) end
 	if type(layout) ~= 'table' or layout.schema ~= 'devicecode.wired.layout/1' then
@@ -65,7 +81,8 @@ function M.compile(intent, layout)
 		devices[dev] = true
 		local access = a.segment and out.segments[a.segment]
 		if access and access.kind == 'wan' then
-			local iface = out.interfaces[a.segment]
+			local _, iface, err = segment_interface(out.interfaces, a.segment)
+			if err then return nil, err end
 			if a.mode ~= 'access' or port.enabled == false or not iface or not iface.endpoint
 				or iface.endpoint.ifname ~= dev then
 				return nil, 'wired_wan_binding_mismatch:' .. id
@@ -119,11 +136,16 @@ function M.compile(intent, layout)
 				if dev == child then return nil, 'wired_vlan_already_bridged:' .. id end
 			end
 		end
-		local iface = out.interfaces[seg] or { kind = 'bridge', role = 'lan', segment = seg }
+		local iface_id, iface, err = segment_interface(out.interfaces, seg)
+		if err then return nil, err end
+		if not iface then
+			if out.interfaces[seg] then return nil, 'wired_segment_interface_id_conflict:' .. seg end
+			iface_id, iface = seg, { kind = 'bridge', role = 'lan', segment = seg }
+		end
 		if iface.kind ~= 'bridge' then return nil, 'wired_segment_requires_bridge:' .. seg end
 		iface.members = tablex.deep_copy(iface.members or {})
 		table.insert(iface.members, switch.bridge .. '.' .. vid)
-		out.interfaces[seg] = iface
+		out.interfaces[iface_id] = iface
 	end
 	out.switch = switch
 	return out
