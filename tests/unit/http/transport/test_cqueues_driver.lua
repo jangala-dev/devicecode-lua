@@ -394,7 +394,8 @@ function M.test_multiple_concurrent_run_ops_are_completed_by_one_pump()
 		assert(scope:spawn(function () a = fibers.perform(drv:run_op('a', function () return 'A' end)) end))
 		assert(scope:spawn(function () b = fibers.perform(drv:run_op('b', function () return 'B' end)) end))
 
-		for _ = 1, 5 do yield_once() end
+		-- The pump yields after every step, so allow it scheduler turns to finish both.
+		yield_until(function () return a ~= nil and b ~= nil end, 'both run_ops should complete')
 		eq(a, 'A')
 		eq(b, 'B')
 		ok(ctl.steps >= 2, 'pump should step enough to complete queued jobs')
@@ -450,6 +451,51 @@ function M.test_metrics_style_exchange_timeout_regression_cqueues_driver_detache
 	local code = run_filtered_child('test_losing_active_run_op_can_detach_and_cleanup_after_cqueues_completion',
 		tonumber(os.getenv('HTTP_METRICS_TIMEOUT_UNIT_CHILD_TIMEOUT_S') or '') or 2)
 	eq(code, 0, 'detached cqueues-driver ownership payload should pass in a bounded child process')
+end
+
+-- A controller that stays ready (timeout() == 0) without making progress, as
+-- lua-http does while waiting for headers on an HTTP/2 connection that has hit
+-- EOF.  The pump must still let other fibres run (devicecode-lua#432).
+-- A regression wedges the scheduler, so the payload only runs as the bounded
+-- child started by the regression test below, never in the ordinary suite.
+local STARVATION_PAYLOAD = 'test_pump_yields_while_controller_stays_ready_without_progress'
+
+M[STARVATION_PAYLOAD] = function ()
+	if os.getenv('TEST_FILTER') ~= STARVATION_PAYLOAD then return end
+	local ctl = {
+		steps = 0,
+		wrap = function (self) return self end,
+		step = function (self)
+			self.steps = self.steps + 1
+			return true
+		end,
+		pollfd = function () return nil end,
+		events = function () return '' end,
+		timeout = function () return 0 end,
+	}
+	local drv = assert(driver_mod.new { controller = ctl })
+
+	run_virtual_fibers.run_auto(function (scope)
+		assert(drv:start(scope))
+		local ticks = 0
+		assert(scope:spawn(function ()
+			for _ = 1, 20 do
+				ticks = ticks + 1
+				yield_once()
+			end
+		end))
+		yield_until(function () return ticks >= 20 end, 'other fibres should run while the pump spins')
+		ok(ctl.steps >= 20, 'pump should keep stepping the controller')
+		drv:terminate('done')
+	end)
+end
+
+-- Run the payload in a subprocess: without the fix the pump never yields, so
+-- the scheduler wedges and only the subprocess timeout can report it.
+function M.test_regression_432_ready_controller_does_not_starve_scheduler()
+	local code = run_filtered_child(STARVATION_PAYLOAD,
+		tonumber(os.getenv('HTTP_PUMP_STARVATION_CHILD_TIMEOUT_S') or '') or 2)
+	eq(code, 0, 'pump-starvation payload should pass in a bounded child process')
 end
 
 return M

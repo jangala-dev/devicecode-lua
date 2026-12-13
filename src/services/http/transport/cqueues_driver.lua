@@ -518,6 +518,11 @@ function Driver:run_op(label, fn, opts)
 end
 
 --- Pump the driver's own cqueues controller until terminated.
+---
+--- A controller reporting timeout() <= 0 makes the readiness op complete
+--- without suspending, so the pump yields after every step. Otherwise one
+--- cqueues coroutine that stays ready without progress (lua-http on a dead
+--- HTTP/2 connection) starves every other fibre in the process.
 function Driver:run()
 	while not self._closed do
 		local ok, err = perform(self:pollable_step_op(self._controller, function ()
@@ -527,6 +532,7 @@ function Driver:run()
 			self:terminate(err or 'cqueues pump failed')
 			return nil, err
 		end
+		runtime.yield()
 	end
 	return true, nil
 end
