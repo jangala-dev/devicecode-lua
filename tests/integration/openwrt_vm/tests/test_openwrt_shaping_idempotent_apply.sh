@@ -108,10 +108,12 @@ assert_counter_moves() {
 [ "$(tc qdisc show dev ifb_dcs_idem | grep -c "qdisc htb 1:")" -eq 1 ] || fail "expected one root HTB on ifb_dcs_idem"
 tc class show dev dcshape-idem | grep -q "class htb 1:20" || fail "missing egress segment aggregate 1:20"
 tc class show dev dcshape-idem | grep -q "class htb 20:1036" || fail "missing egress host budget class 20:1036"
-tc class show dev dcshape-idem | grep -q "class htb 1036:1" || fail "missing egress host peak class 1036:1"
+tc class show dev dcshape-idem | grep -q "class htb 20:1036 root" || fail "egress host must not borrow"
+tc qdisc show dev dcshape-idem | grep -Eq "qdisc fq_codel .*parent 20:1036" || fail "missing direct egress fq_codel leaf"
 tc class show dev ifb_dcs_idem | grep -q "class htb 1:20" || fail "missing ingress segment aggregate 1:20"
 tc class show dev ifb_dcs_idem | grep -q "class htb 20:1036" || fail "missing ingress host budget class 20:1036"
-tc class show dev ifb_dcs_idem | grep -q "class htb 1036:1" || fail "missing ingress host peak class 1036:1"
+tc class show dev ifb_dcs_idem | grep -q "class htb 20:1036 root" || fail "ingress host must not borrow"
+tc qdisc show dev ifb_dcs_idem | grep -Eq "qdisc fq_codel .*parent 20:1036" || fail "missing direct ingress fq_codel leaf"
 
 if tc qdisc show dev dcshape-old 2>/dev/null | grep -q "qdisc htb 1:"; then
   fail "stale root HTB remains on old target dcshape-old"

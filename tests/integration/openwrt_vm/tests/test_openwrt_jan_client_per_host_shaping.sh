@@ -343,10 +343,10 @@ tc qdisc show dev br-jan | grep -q "qdisc htb 1:" || fail "br-jan does not have 
 tc qdisc show dev ifb_br_jan | grep -q "qdisc htb 1:" || fail "ifb_br_jan does not have root HTB shaping qdisc"
 assert_class_exists br-jan 1:20
 assert_class_exists br-jan 20:1036
-assert_class_exists br-jan 1036:1
+tc qdisc show dev br-jan | grep -Eq "qdisc fq_codel .*parent 20:1036" || fail "missing direct download fq_codel leaf"
 assert_class_exists ifb_br_jan 1:20
 assert_class_exists ifb_br_jan 20:1036
-assert_class_exists ifb_br_jan 1036:1
+tc qdisc show dev ifb_br_jan | grep -Eq "qdisc fq_codel .*parent 20:1036" || fail "missing direct upload fq_codel leaf"
 if tc qdisc show dev vl-jan 2>/dev/null | grep -q "qdisc htb 1:"; then
   fail "stale shaping qdisc remains on vl-jan"
 fi

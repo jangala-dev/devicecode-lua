@@ -18,6 +18,9 @@
 --   * Bulk programming via tc -batch for filters, HTB classes, and fq_codel add/del
 --
 -- Notes
+--   * budgeted_peak hosts are root classes in their HTB qdisc: they cannot
+--     borrow. rate/burst enforce the sustained budget; ceil/cburst cap peaks.
+--     An aggregate limit wraps the host qdisc rather than parenting its classes.
 --   * fq_codel leaves are applied via delete+add (no qdisc replace) for compatibility.
 --   * Bucket-local filter deletes are attempted; if unsupported, the filter table is rebuilt.
 --   * Lua 5.1 / LuaJIT compatible.
@@ -471,18 +474,6 @@ local function default_classid(ids, cfg)
 	return classid(ids.inner_major, ids.default_minor)
 end
 
-local function peak_qdisc_handle(rec)
-	return qdisc_handle(rec.minor)
-end
-
-local function peak_classid(rec)
-	return classid(rec.minor, 1)
-end
-
-local function fq_parent_classid(rec)
-	return rec.leaf_classid or rec.classid
-end
-
 local function host_table_handle(ids, cfg)
 	-- In flat budgeted_peak the filters live under the root qdisc (normally
 	-- handle 1:), so avoid using table handle 1: by default.  The old shaper
@@ -853,26 +844,17 @@ local function build_host_plan(spec, cfg, ids)
 		local cburst    = hcfg.cburst or cfg.host_cburst or burst
 
 		local htb
-		local peak_htb = nil
 		if budgeted_peak(cfg) then
-			-- The host budget class enforces long-term behaviour.  Its ceil is
-			-- deliberately the sustained rate; the child peak class caps how
-			-- quickly the burst allowance may be spent.
+			-- With no parent class to borrow from, HTB requires both buckets.
+			-- Keep the large sustained budget in burst and let tc compute the
+			-- small peak bucket when no explicit peak burst was supplied.
 			htb = {
 				rate    = sustained,
-				ceil    = hcfg.sustained_ceil or sustained,
+				ceil    = peak,
 				burst   = burst,
-				cburst  = cburst,
+				cburst  = hcfg.peak_cburst or cfg.host_peak_cburst or hcfg.peak_burst or cfg.host_peak_burst,
 				prio    = hcfg.prio or cfg.host_prio,
 				quantum = hcfg.quantum or cfg.host_quantum,
-			}
-			peak_htb = {
-				rate    = peak,
-				ceil    = hcfg.peak_ceil or peak,
-				burst   = hcfg.peak_burst or cfg.host_peak_burst,
-				cburst  = hcfg.peak_cburst or cfg.host_peak_cburst,
-				prio    = hcfg.peak_prio or cfg.host_peak_prio,
-				quantum = hcfg.peak_quantum or cfg.host_peak_quantum,
 			}
 		else
 			htb = {
@@ -903,19 +885,10 @@ local function build_host_plan(spec, cfg, ids)
 			minor   = minor,
 			classid = host_classid(ids, cfg, minor),
 			htb     = htb,
-			peak_htb = peak_htb,
 			fq      = fq,
 			cfg     = cfg,
 		}
-		if budgeted_peak(cfg) then
-			rec.peak_qdisc = peak_qdisc_handle(rec)
-			rec.peak_classid = peak_classid(rec)
-			rec.leaf_classid = rec.peak_classid
-			rec.htb_sig = htb_signature(htb) .. '|peak:' .. htb_signature(peak_htb)
-		else
-			rec.leaf_classid = rec.classid
-			rec.htb_sig = htb_signature(htb)
-		end
+		rec.htb_sig = htb_signature(htb)
 		rec.fq_sig = fq_signature(fq)
 		return rec, nil
 	end
@@ -1124,22 +1097,15 @@ end
 -- Host classes + fq_codel leaves (true deltas; batched)
 --------------------------------------------------------------------------------
 
-local function peak_qdisc_argv(op, dev, rec)
-	return { 'tc', 'qdisc', op, 'dev', dev, 'parent', rec.classid, 'handle', rec.peak_qdisc, 'htb', 'default', '1' }
-end
-
 local function reconcile_host_classes_and_fq(dev, ids, prev_plan, new_plan, logger)
 	prev_plan = prev_plan or {}
 
 	local qdisc_del, class_del = {}, {}
-	local budget_class_upd, peak_qdisc_upd, peak_class_upd, qdisc_add = {}, {}, {}, {}
+	local class_upd, qdisc_add = {}, {}
 
 	local function del_host_qdiscs(rec)
 		if not rec then return end
 		if is_plain_table(rec.fq) then
-			qdisc_del[#qdisc_del + 1] = { 'tc', 'qdisc', 'del', 'dev', dev, 'parent', fq_parent_classid(rec) }
-		end
-		if rec.peak_qdisc then
 			qdisc_del[#qdisc_del + 1] = { 'tc', 'qdisc', 'del', 'dev', dev, 'parent', rec.classid }
 		end
 	end
@@ -1158,37 +1124,25 @@ local function reconcile_host_classes_and_fq(dev, ids, prev_plan, new_plan, logg
 		local rec = new_plan[ips[i]]
 		local old = prev_plan[rec.ip_s]
 
-		-- If the host remains present but its classid or leaf topology changes,
+		-- If the host remains present but its classid changes,
 		-- remove the old per-host qdiscs before replacing classes.
-		local topology_changed = old and (old.classid ~= rec.classid or old.leaf_classid ~= rec.leaf_classid or old.peak_qdisc ~= rec.peak_qdisc)
+		local topology_changed = old and old.classid ~= rec.classid
 		if topology_changed then
 			del_host_qdiscs(old)
 			class_del[#class_del + 1] = { 'tc', 'class', 'del', 'dev', dev, 'classid', old.classid }
 		end
 
 		if host_htb_changed(old, rec) then
-			budget_class_upd[#budget_class_upd + 1] =
+			class_upd[#class_upd + 1] =
 				htb_class_replace_argv(dev, host_parent_classid(ids, rec.cfg or {}), rec.classid, rec.htb)
-			if rec.peak_htb then
-				-- The peak qdisc is only a container for the peak class.  On OpenWrt,
-				-- `tc qdisc replace ... htb` against an existing classful HTB qdisc
-				-- with children can fail with "Change operation not supported by
-				-- specified qdisc".  For steady-state rate changes, keep the
-				-- existing qdisc and replace only the classes.  Add the qdisc only
-				-- when the host is new or the old topology was explicitly removed.
-				if (not old) or topology_changed then
-					peak_qdisc_upd[#peak_qdisc_upd + 1] = peak_qdisc_argv('add', dev, rec)
-				end
-				peak_class_upd[#peak_class_upd + 1] = htb_class_replace_argv(dev, rec.peak_qdisc, rec.peak_classid, rec.peak_htb)
-			end
 		end
 
 		if host_fq_changed(old, rec) then
-			if old and is_plain_table(old.fq) and not (old.classid ~= rec.classid or old.leaf_classid ~= rec.leaf_classid or old.peak_qdisc ~= rec.peak_qdisc) then
-				qdisc_del[#qdisc_del + 1] = { 'tc', 'qdisc', 'del', 'dev', dev, 'parent', fq_parent_classid(old) }
+			if old and is_plain_table(old.fq) and not topology_changed then
+				qdisc_del[#qdisc_del + 1] = { 'tc', 'qdisc', 'del', 'dev', dev, 'parent', old.classid }
 			end
 			if is_plain_table(rec.fq) then
-				qdisc_add[#qdisc_add + 1] = fq_qdisc_argv('add', dev, fq_parent_classid(rec), rec.fq)
+				qdisc_add[#qdisc_add + 1] = fq_qdisc_argv('add', dev, rec.classid, rec.fq)
 			end
 		end
 	end
@@ -1207,25 +1161,13 @@ local function reconcile_host_classes_and_fq(dev, ids, prev_plan, new_plan, logg
 		if not ok then return nil, err end
 	end
 
-	-- Phase 3: host budget class updates
-	if #budget_class_upd > 0 then
-		local ok, err = must_tc_batch_chunked(budget_class_upd, logger, 'host budget class updates', 512)
+	-- Phase 3: host class updates
+	if #class_upd > 0 then
+		local ok, err = must_tc_batch_chunked(class_upd, logger, 'host class updates', 512)
 		if not ok then return nil, err end
 	end
 
-	-- Phase 4: per-host peak qdisc updates
-	if #peak_qdisc_upd > 0 then
-		local ok, err = must_tc_batch_chunked(peak_qdisc_upd, logger, 'host peak qdisc updates', 256)
-		if not ok then return nil, err end
-	end
-
-	-- Phase 5: per-host peak class updates
-	if #peak_class_upd > 0 then
-		local ok, err = must_tc_batch_chunked(peak_class_upd, logger, 'host peak class updates', 512)
-		if not ok then return nil, err end
-	end
-
-	-- Phase 6: fq_codel leaf adds
+	-- Phase 4: fq_codel leaf adds
 	if #qdisc_add > 0 then
 		local ok, err = must_tc_batch_chunked(qdisc_add, logger, 'fq qdisc adds', 256)
 		if not ok then return nil, err end

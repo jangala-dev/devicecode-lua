@@ -520,6 +520,25 @@ It is HAL-local. `net` describes product-level shaping profiles and segment atta
 
 The model supports per-direction ingress/egress policy, IFB ingress, host-set expansion, per-host HTB/fq_codel deltas, dirty-state recovery and `tc -batch` programming.
 
+`budgeted_peak` uses one HTB class per host with an fq_codel leaf. The class
+attaches directly to its HTB qdisc, with no parent class to borrow from:
+`rate` and `burst` enforce the sustained rate and refillable burst budget,
+while `ceil` and a small `cburst` enforce the peak rate. The peak bucket defaults
+to the size calculated by `tc`; the sustained burst budget is not reused for it.
+When a segment aggregate limit is configured, it wraps the shared host HTB
+qdisc. Host classes must remain parentless within that qdisc to preserve the
+sustained limit. `borrow_to_ceil` retains its separate borrowing semantics.
+The former nested-stage overrides `sustained_ceil`, `peak_ceil`,
+`peak_prio`/`host_peak_prio` and `peak_quantum`/`host_peak_quantum` are retired;
+canonical segment configuration never exposed them. Peak bucket sizing can
+still be overridden through the backend's `peak_burst`/`host_peak_burst` and
+`peak_cburst`/`host_peak_cburst` options.
+
+fq_codel options resolve per field: backend defaults, then
+`shaping.host_default.fq_codel`, then `shaping.fq_codel`. Empty tables produced
+by normalisation preserve inherited options, and explicit false values such
+as `ecn = false` override them.
+
 ## WAN runtime
 
 Speedtests apply to WAN members generally, not only cellular/GSM members. The current service starts scoped speedtest work for eligible WAN members when enabled by config, records identity-bearing completions, and then computes live weights from current speedtest results.

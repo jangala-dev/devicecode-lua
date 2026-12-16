@@ -705,7 +705,11 @@ local function compile_segment_shaping(seg_shape)
 	if not is_plain_table(seg_shape) or seg_shape.enabled == false then return nil end
 	local def = is_plain_table(seg_shape.host_default) and seg_shape.host_default or nil
 	if not def then return nil end
-	local fq = seg_shape.fq_codel or def.fq_codel or DEFAULT_FQ_CODEL
+	-- Normalisation supplies empty option tables. Resolve individual options so
+	-- an empty segment table cannot hide the host profile or backend defaults.
+	local fq = copy_plain(DEFAULT_FQ_CODEL)
+	for k, v in pairs(def.fq_codel or {}) do fq[k] = v end
+	for k, v in pairs(seg_shape.fq_codel or {}) do fq[k] = v end
 	local mode = def.mode or 'budgeted_peak'
 	if mode ~= 'budgeted_peak' then error('segment shaping host_default.mode must be budgeted_peak') end
 	local function build_dir(name, match)
@@ -720,7 +724,6 @@ local function compile_segment_shaping(seg_shape)
 			host_rate = require_rate(d.sustained_rate, 'host_default.' .. name .. '.sustained_rate'),
 			host_ceil = require_rate(d.peak_rate, 'host_default.' .. name .. '.peak_rate'),
 			host_burst = require_rate(d.burst_budget, 'host_default.' .. name .. '.burst_budget'),
-			host_cburst = d.burst_budget,
 			all_hosts = def.all_hosts ~= false,
 			fq_codel = copy_plain(fq),
 		}

@@ -81,11 +81,12 @@ CODE_REMOTE="$($STAGE_DEVICECODE)"
 "$SSH" 'set -eu
 fail() { echo "segment shaping modes test: $*" >&2; exit 1; }
 
-# budgeted_peak without aggregate: root -> host budget -> host peak -> fq_codel
+# budgeted_peak without aggregate: root qdisc -> parentless host class -> fq_codel
 tc class show dev dcs-bflat | grep -q "class htb 1:1036" || fail "flat budgeted_peak budget class should be 1:1036"
-tc qdisc show dev dcs-bflat | grep -q "parent 1:1036" || fail "flat budgeted_peak should attach a peak HTB qdisc to 1:1036"
-tc class show dev dcs-bflat | grep -q "class htb 1036:1" || fail "flat budgeted_peak peak class should be 1036:1"
-tc qdisc show dev dcs-bflat | grep -q "parent 1036:1" || fail "flat budgeted_peak fq_codel should attach to 1036:1"
+tc class show dev dcs-bflat | grep -q "class htb 1:1036 root" || fail "flat host must have no parent class to borrow from"
+tc class show dev dcs-bflat | grep "class htb 1:1036 " | grep -q "rate 1Mbit ceil 3Mbit" || fail "flat host should have sustained and peak limits"
+tc qdisc show dev dcs-bflat | grep -Eq "qdisc fq_codel .*parent 1:1036" || fail "flat fq_codel should attach directly to the host"
+[ "$(tc qdisc show dev dcs-bflat | grep -c "qdisc htb ")" -eq 1 ] || fail "flat layout should use only one shared HTB qdisc"
 if tc class show dev dcs-bflat | grep -q "class htb 1:20"; then
   fail "flat budgeted_peak should not create a segment aggregate class"
 fi
@@ -93,13 +94,14 @@ if tc class show dev dcs-bflat | grep -q "class htb 20:1036"; then
   fail "flat budgeted_peak should not create aggregate budget class 20:1036"
 fi
 
-# budgeted_peak with aggregate: root -> segment aggregate -> host budget -> host peak -> fq_codel
+# budgeted_peak with aggregate: aggregate class -> host qdisc -> parentless host class -> fq_codel
 tc class show dev dcs-bagg | grep -q "class htb 1:20" || fail "aggregate budgeted_peak should create segment aggregate 1:20"
 tc qdisc show dev dcs-bagg | grep -Eq "qdisc htb 20: .*parent 1:20" || fail "aggregate budgeted_peak should attach inner HTB to 1:20"
 tc class show dev dcs-bagg | grep -q "class htb 20:1036" || fail "aggregate budgeted_peak budget class should be 20:1036"
-tc qdisc show dev dcs-bagg | grep -q "parent 20:1036" || fail "aggregate budgeted_peak should attach a peak HTB qdisc to 20:1036"
-tc class show dev dcs-bagg | grep -q "class htb 1036:1" || fail "aggregate budgeted_peak peak class should be 1036:1"
-tc qdisc show dev dcs-bagg | grep -q "parent 1036:1" || fail "aggregate budgeted_peak fq_codel should attach to 1036:1"
+tc class show dev dcs-bagg | grep -q "class htb 20:1036 root" || fail "aggregate host must have no parent class to borrow from"
+tc class show dev dcs-bagg | grep "class htb 20:1036 " | grep -q "rate 1Mbit ceil 3Mbit" || fail "aggregate host should have sustained and peak limits"
+tc qdisc show dev dcs-bagg | grep -Eq "qdisc fq_codel .*parent 20:1036" || fail "aggregate fq_codel should attach directly to the host"
+[ "$(tc qdisc show dev dcs-bagg | grep -c "qdisc htb ")" -eq 2 ] || fail "aggregate layout should use only two shared HTB qdiscs"
 
 # borrow_to_ceil keeps the existing inner-pool host leaf semantics.
 tc class show dev dcshape-borrow | grep -q "class htb 20:1036" || fail "borrow_to_ceil host class should be 20:1036"
