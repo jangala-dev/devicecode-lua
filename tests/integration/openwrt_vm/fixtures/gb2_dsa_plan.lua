@@ -6,6 +6,10 @@ local fibers = require 'fibers'
 local doc = assert(json.decode(assert(io.open('src/configs/getbox-v2.json')):read('*a')))
 local intent = assert(require('services.net.config').normalise(doc.net))
 intent = require('services.net.intent_realiser').realise(intent, {})
+-- Exercise the optional VLAN compiler explicitly; the product uses a plain bridge.
+intent.wired = { bridge = 'br-ports' }
+intent.segments.jng.vlan = { id = 32 }
+intent.interfaces.jng.members = {}
 local wired = assert(require('services.wired.config').normalise(doc.wired))
 local assembly = assert(require('services.device.config').to_catalogue(doc.device)).assembly
 if arg[1] == 'reassign' then

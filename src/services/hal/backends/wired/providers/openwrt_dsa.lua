@@ -13,7 +13,8 @@ local GROUPS = { panel = true, vlan = true }
 function M.new(config, opts)
 	opts = opts or {}
 	for key in pairs(config) do
-		if key ~= 'provider' and key ~= 'bridge' and key ~= 'ports' and key ~= 'timeout_s' then
+		if key ~= 'provider' and key ~= 'bridge' and key ~= 'ports' and key ~= 'timeout_s'
+			and key ~= 'vlan_filtering' then
 			return nil, 'unsupported DSA config field:' .. tostring(key)
 		end
 	end
@@ -29,10 +30,14 @@ function M.new(config, opts)
 			or port == 'eth0' or port == 'wwan' or used[port] then return nil, 'invalid DSA port' end
 		used[port] = true
 	end
+	if config.vlan_filtering ~= nil and type(config.vlan_filtering) ~= 'boolean' then
+		return nil, 'invalid DSA vlan_filtering'
+	end
 	local timeout = config.timeout_s or 3
 	if type(timeout) ~= 'number' or timeout <= 0 or timeout > 30 then return nil, 'invalid DSA timeout' end
 	return setmetatable({ id = opts.provider_id, bridge = config.bridge, ports = tablex.deep_copy(config.ports),
 		opts = { timeout_s = timeout, run_command = opts.run_command },
+		vlan_filtering = config.vlan_filtering ~= false,
 		cache = { surfaces = {} }, errors = {}, closed = false,
 	}, Provider)
 end
@@ -49,7 +54,7 @@ local function surface(self, port)
 	local s = self.cache.surfaces[port]
 	if not s then
 		s = { provider_surface_id = port, kind = port == 'eth1' and 'direct-nic' or 'switch-port',
-			capabilities = { access = true, trunk = port ~= 'eth1', poe = false }, sampled_at = {} }
+			capabilities = { access = true, trunk = self.vlan_filtering and port ~= 'eth1', poe = false }, sampled_at = {} }
 		self.cache.surfaces[port] = s
 	end
 	return s
@@ -78,31 +83,41 @@ function Provider:panel()
 end
 
 function Provider:vlan()
-	local text, err = self:read({ 'bridge', '-j', 'vlan', 'show' })
-	local rows, perr
-	if text then rows, perr = parse.vlans(text) end
 	local ltext, lerr = self:read({ 'ip', '-j', '-d', 'link', 'show' })
 	local links, plerr
 	if ltext then links, plerr = parse.links(ltext) end
 	local bridge = links and links[self.bridge]
-	local filtering = bridge and bridge.linkinfo and bridge.linkinfo.info_data
-		and bridge.linkinfo.info_data.vlan_filtering == 1
+	local data = bridge and bridge.linkinfo and bridge.linkinfo.info_data
+	local expected_filtering = self.vlan_filtering and 1 or 0
+	local mode_ok = data and data.vlan_filtering == expected_filtering
+	local rows, err, perr
+	if self.vlan_filtering then
+		local text
+		text, err = self:read({ 'bridge', '-j', 'vlan', 'show' })
+		if text then rows, perr = parse.vlans(text) end
+	end
 	local failures = {}
 	for _, port in ipairs(self.ports) do
-		local s = surface(self, port)
-		if port == 'eth1' and links and links[port] and not links[port].master then
-			s.attachment = { mode = 'none' } -- direct WAN: no switch VLAN/PVID is invented
-		elseif rows and links and links[port] and links[port].master == self.bridge and rows[port] then
-			s.attachment = tablex.deep_copy(rows[port])
-			s.attachment.ingress_filter = filtering == true
-		else
-			s.attachment = {}
-			failures[#failures + 1] = port
+		local s, attachment = surface(self, port), nil
+		local link = links and links[port]
+		if port == 'eth1' then
+			if link and not link.master then attachment = { mode = 'none' } end
+		elseif link and link.master == self.bridge and mode_ok then
+			if not self.vlan_filtering then
+				-- A plain bridge carries frames without a per-port VLAN contract.
+				attachment = { mode = 'access', ingress_filter = false, accept_frame_type = 'all' }
+			elseif rows and rows[port] then
+				attachment = tablex.deep_copy(rows[port])
+				attachment.ingress_filter = true
+			end
 		end
+		s.attachment = attachment or {}
+		if not attachment then failures[#failures + 1] = port end
 		s.sampled_at.attachment = fibers.now()
 	end
-	group_error(self, 'vlan', (#failures > 0 or not filtering)
-		and (err or perr or lerr or plerr or 'switch_vlan_state_unavailable') or nil)
+	local unavailable = self.vlan_filtering and 'switch_vlan_state_unavailable' or 'switch_bridge_state_unavailable'
+	group_error(self, 'vlan', (#failures > 0 or not mode_ok)
+		and (err or perr or lerr or plerr or unavailable) or nil)
 end
 
 function Provider:observe_groups_op(req)

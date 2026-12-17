@@ -20,12 +20,14 @@ intent = assert(require('services.net.wired_layout').compile(intent, layout))
 fibers.run(function()
 	local cfg = assert(doc.hal.data.wired.providers['gbv2-local-wired'])
 	local provider = assert(require('services.hal.backends.wired.providers.openwrt_dsa').new({
-		bridge = cfg.bridge, ports = cfg.ports, timeout_s = cfg.timeout_s,
+		bridge = cfg.bridge, ports = cfg.ports, timeout_s = cfg.timeout_s, vlan_filtering = cfg.vlan_filtering,
 	}, { provider_id = 'gbv2-local-wired' }))
 	local snapshot = fibers.perform(provider:snapshot_op())
-	local rows = assert(parse.vlans(assert(command.run({ 'bridge', '-j', 'vlan', 'show' }))))
-	local links = assert(parse.links(assert(command.run({ 'ip', '-j', '-d', 'link', 'show' }))))
-	assert(parse.verify(intent.switch, rows, links))
+	if intent.switch then
+		local rows = assert(parse.vlans(assert(command.run({ 'bridge', '-j', 'vlan', 'show' }))))
+		local links = assert(parse.links(assert(command.run({ 'ip', '-j', '-d', 'link', 'show' }))))
+		assert(parse.verify(intent.switch, rows, links))
+	end
 	io.write(assert(json.encode(snapshot)), '\n')
 	assert(snapshot.ok and next(snapshot.status.errors or {}) == nil, 'one or more observation groups failed')
 	assert(not snapshot.power and not snapshot.runtime and not snapshot.identity, 'unsupported sensors must be absent')

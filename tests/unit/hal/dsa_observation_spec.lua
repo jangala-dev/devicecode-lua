@@ -97,4 +97,53 @@ function T.snapshot_uses_only_configuration_readback_tools_and_reports_link_reco
 		assert(fibers.perform(p:set_poe_op()).code == 'read_only')
 	end)
 end
+function T.plain_bridge_observes_membership_without_vlan_tools_or_invented_pvids()
+	run.run_auto(function()
+		local fixture = require 'tests.support.dsa_fixture'
+		local p = assert(provider.new({ bridge = 'br-jng', vlan_filtering = false,
+			ports = { 'lan1', 'lan2', 'lan3', 'lan4', 'eth1' } }, {
+			provider_id = 'p', run_command = fixture.run_plain_command }))
+		local snapshot = fibers.perform(p:snapshot_op())
+		assert(snapshot.ok and snapshot.status.state == 'available')
+		for n = 1, 4 do
+			local port = snapshot.surfaces['lan' .. n]
+			assert(port.link.speed_mbps == 1000 and port.attachment.mode == 'access')
+			assert(port.attachment.ingress_filter == false)
+			assert(not port.attachment.pvid and not port.attachment.vlans)
+			assert(port.capabilities.trunk == false)
+		end
+		assert(snapshot.surfaces.eth1.attachment.mode == 'none')
+	end)
+end
+function T.plain_bridge_rejects_wrong_membership_and_mode_then_recovers()
+	run.run_auto(function()
+		local json = require 'cjson.safe'
+		local tablex = require 'shared.table'
+		local fixture = require 'tests.support.dsa_fixture'
+		local links = tablex.deep_copy(fixture.plain_links)
+		local p = assert(provider.new({ bridge = 'br-jng', vlan_filtering = false, ports = { 'lan1', 'eth1' } }, {
+			provider_id = 'p', run_command = function(argv)
+				if argv[1] == 'ip' then return assert(json.encode(links)) end
+				return fixture.run_plain_command(argv)
+			end }))
+		assert(fibers.perform(p:snapshot_op()).status.state == 'available')
+		for _, bad in ipairs({ 'wrong_master', 'wan_bridged', 'filtering_enabled', 'bridge_missing' }) do
+			links = tablex.deep_copy(fixture.plain_links)
+			if bad == 'wrong_master' then links[2].master = 'br-other'
+			elseif bad == 'wan_bridged' then links[6].master = 'br-jng'
+			elseif bad == 'filtering_enabled' then links[1].linkinfo.info_data.vlan_filtering = 1
+			else links[1].ifname = 'br-missing' end
+			local snapshot = fibers.perform(p:observe_groups_op({ groups = { 'vlan' } }))
+			assert(snapshot.status.state == 'degraded', bad)
+			if bad ~= 'wan_bridged' then assert(not snapshot.surfaces.lan1.attachment.mode, bad) end
+		end
+		links = tablex.deep_copy(fixture.plain_links)
+		assert(fibers.perform(p:snapshot_op()).status.state == 'available')
+	end)
+end
+function T.vlan_filtering_configuration_requires_a_boolean()
+	for _, value in ipairs({ 'false', 0, {} }) do
+		assert(not provider.new({ bridge = 'br-jng', ports = { 'lan1' }, vlan_filtering = value }, { provider_id = 'p' }))
+	end
+end
 return T
