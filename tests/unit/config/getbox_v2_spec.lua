@@ -381,12 +381,16 @@ function T.getbox_v2_net_renders_lan_bridge_wired_wan_and_one_modem()
 			end
 			return n
 		end
-		-- Budgeted peak per host on the 254 usable /24 addresses: a sustained
-		-- class with the burst budget, capped by a nested peak class.
-		eq(count('htb rate 2mbit burst 500k ceil 2mbit cburst 500k'), 254, 'download: sustained rate and burst')
-		eq(count('htb rate 8mbit ceil 8mbit'), 254, 'download: peak rate')
-		eq(count('htb rate 1.5mbit burst 225k ceil 1.5mbit cburst 225k'), 254, 'upload: sustained rate and burst')
-		eq(count('htb rate 6mbit ceil 6mbit'), 254, 'upload: peak rate')
+		-- Each direction has 254 host classes and one default under the root.
+		-- Each class sets both the sustained rate and the peak ceiling.
+		local function check_classes(dev, rates)
+			local root = 'class replace dev ' .. dev .. ' parent 1: classid 1:'
+			eq(count(root, rates), 255, dev .. ' host and default rates')
+			eq(count(root .. '100 ' .. rates), 1, dev .. ' default class')
+		end
+		check_classes('br-jng', 'htb rate 2mbit burst 500k ceil 8mbit')
+		check_classes('ifb_br_jng', 'htb rate 1.5mbit burst 225k ceil 6mbit')
+		eq(count('htb rate'), 510, 'no nested peak classes')
 		eq(count('match ip dst 172.28.1.', '/32 flowid'), 254, 'download: per-host filters')
 		eq(count('match ip src 172.28.1.', '/32 flowid'), 254, 'upload: per-host filters')
 		-- Small leaves: each holds one host's flows at up to 8 Mbit, and 508
