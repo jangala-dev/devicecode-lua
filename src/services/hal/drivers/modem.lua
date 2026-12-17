@@ -151,7 +151,7 @@ end
 
 local FIELD_TO_GROUP, VALID_GROUPS = normalise_groups(GROUP_FIELDS)
 
-local EMIT_GROUP_ORDER = { 'ports', 'sim', 'network', 'signal', 'traffic', 'identity' }
+local EMIT_GROUP_ORDER = { 'ports', 'sim', 'network', 'signal', 'traffic', 'identity', 'radio' }
 
 local GROUP_FETCHERS = {
 	modes = "read_modes",
