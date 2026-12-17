@@ -93,11 +93,55 @@ credentials, private SIM keys, or the preserved context-definition tail.
 
 PDP commands are allowed in disabled or registered state; restart is allowed from
 any state. Unsupported manufacturers retain their existing enable/connect behavior.
-The backend prefers the secondary AT port and falls back to the primary AT port
-when no secondary port is available.
+The backend retains reported AT-port metadata for inventory; ModemManager
+selects the port used for AT commands.
 Changing this setting does not immediately disconnect an already connected modem;
 it is enforced the next time an autoconnecting modem is disabled. Modems with
 autoconnect disabled are not reconfigured or restarted.
+
+### AT command ownership
+
+AT callers use `services.hal.backends.modem.at.send_op(address, command, opts)`,
+where `address` is the current ModemManager object path (or its numeric ID).
+The modemcard manager owns a scoped FIFO worker per canonical modem object.
+Different modems progress concurrently. Idle queues retire instead of retaining
+workers for every old object after modem re-enumeration.
+
+The transport submits `mmcli -m <object> --command=<command>` with structured
+argv and null stdin; it never opens a serial port or silently falls back to one.
+ModemManager owns the serial exchange and coordinates it with its own commands.
+Callers receive payload lines and an optional error; ModemManager consumes the
+final result framing, so Devicecode does not wait for another `OK`. The adapter
+parses mmcli's multiline `response: '...'` wrapper while preserving apostrophes.
+
+Each modem permits one active submission and 16 queued requests. Queue waiting
+is bounded to 30 seconds by default (`opts.queue_timeout_s`); expired or cancelled
+queued requests never dispatch. Active exchanges retain worker ownership when a
+caller leaves. `opts.timeout_s` defaults to ten seconds, three for PDP requests.
+The worker bounds local waiting, cancels and joins the scoped mmcli process on
+timeout, then lets the next request proceed through ModemManager's own queue.
+mmcli 1.22 subtracts one second from its client timeout for the AT command, so the
+adapter supplies the rounded-up command timeout plus one second.
+
+There is no raw-port polling/draining recovery in Devicecode. Errors, missing
+objects and permission failures return typed errors without exposing raw command
+arguments or payloads. In particular, `at_mm_debug_required` means the daemon
+must run with `--debug`, or be built with `with-at-command-via-dbus` enabled.
+Changing only its log level does not enable the debug-only command API. This is
+a deployment prerequisite; the Lua transport does not restart or reconfigure
+ModemManager automatically.
+
+Standalone tools explicitly start/bind a proxy under their lifetime scope and
+perform `proxy:shutdown_op()` before completion. Owner shutdown cancels active
+subprocesses and wakes pending callers. Rebinding waits for previous resources
+to close. `opts.on_dispatch` conservatively records a submission attempt, not
+proof of a physical serial write. Settings still require read-back verification
+when the submission outcome is uncertain.
+
+The driver publishes port information before optional identity/firmware work,
+so a failed firmware query cannot hide the network interface from GSM/NET.
+Reported AT-port metadata does not imply Devicecode owns or opens those ports.
+The on-box AT probe uses this same transport and leaves ModemManager running.
 
 ### Cellular generations
 
