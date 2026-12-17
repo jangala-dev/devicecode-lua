@@ -24,7 +24,7 @@
         "providers": {
           "gbv2-local-wired": {
             "provider": "openwrt_dsa",
-            "bridge": "br-ports",
+            "bridge": "br-jng",
             "ports": [
               "lan1",
               "lan2",
@@ -46,7 +46,8 @@
                   "vlan"
                 ]
               }
-            }
+            },
+            "vlan_filtering": false
           }
         }
       },
@@ -135,9 +136,6 @@
               "target": "5ms",
               "interval": "100ms"
             }
-          },
-          "vlan": {
-            "id": 32
           }
         },
         "wan": {
@@ -166,7 +164,12 @@
           "kind": "bridge",
           "role": "lan",
           "segment": "jng",
-          "members": []
+          "members": [
+            "lan1",
+            "lan2",
+            "lan3",
+            "lan4"
+          ]
         },
         "wan": {
           "kind": "direct",
@@ -372,10 +375,7 @@
           "interval_s": 5
         }
       },
-      "metadata": {},
-      "wired": {
-        "bridge": "br-ports"
-      }
+      "metadata": {}
     }
   },
   "wired": {

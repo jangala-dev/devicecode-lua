@@ -3,8 +3,8 @@
 -- Get Box V2 (Zbtlink ZBT-Z8106AX, MT7981) target config. Checks that
 -- src/configs/getbox-v2.json loads through the config service, that every
 -- section passes the validator its service uses, and that NET renders the
--- DSA layout: four untagged ports on one Jangala LAN, direct WAN on eth1.
--- The common switch VLAN is internal; no LAN socket is a tagged trunk.
+-- DSA layout: four ports directly on the Jangala bridge, WAN on eth1.
+-- No VLAN subinterface or intermediate switch bridge is required.
 -- The CPU conduit and unidentified internal port are never configured.
 
 local fibers = require 'fibers'
@@ -259,6 +259,8 @@ function T.getbox_v2_has_only_one_jangala_lan_and_a_separate_wan()
 	local segments = doc.net.data.segments
 	eq(segments.adm, nil, 'no Admin LAN')
 	eq(segments.int, nil, 'no Internal LAN')
+	eq(doc.net.data.wired, nil, 'no dynamic VLAN compiler for the fixed layout')
+	eq(segments.jng.vlan, nil, 'no internal VLAN needed')
 	local count = 0
 	for _ in pairs(segments) do count = count + 1 end
 	eq(count, 2, 'only Jangala LAN and wired WAN')
@@ -283,16 +285,17 @@ function T.getbox_v2_net_renders_lan_bridge_wired_wan_and_one_modem()
 		local net = plan.plan.raw_changes.network
 		local names = plan.openwrt_names.names
 
-		-- netifd derives br-ports.<VID> children from bridge-vlan sections.
+		-- Physical LANs attach directly; no VLAN child devices are generated.
 		eq(find_change(net, { option = 'type', value = '8021q' }), nil, 'no VLAN devices')
 
 		-- All four LAN sockets feed the same Jangala bridge, untagged.
 		local jng_br = section_options(net, 'dev_bridge_jng')
 		eq(jng_br.type, 'bridge')
 		eq(jng_br.name, 'br-jng')
-		eq(list_text(jng_br.ports), 'br-ports.32')
-		eq(list_text(section_options(net, 'wired_vlan_32').ports), 'lan1:u*,lan2:u*,lan3:u*,lan4:u*')
-		for _, section in ipairs({ 'wired_vlan_8', 'wired_vlan_100', 'dev_bridge_adm', 'dev_bridge_int', 'adm', 'int' }) do
+		eq(list_text(jng_br.ports), 'lan1,lan2,lan3,lan4')
+		eq(jng_br.vlan_filtering, nil, 'plain bridge')
+		for _, section in ipairs({ 'dev_wired_switch', 'wired_vlan_32', 'wired_vlan_8', 'wired_vlan_100',
+			'dev_bridge_adm', 'dev_bridge_int', 'adm', 'int' }) do
 			eq(next(section_options(net, section)), nil, section .. ' must not create another LAN')
 		end
 		local jng = section_options(net, 'jng')
@@ -511,7 +514,7 @@ function T.getbox_v2_wired_surfaces_bind_to_live_dsa_observations_without_violat
 	local provider_cfg = tablex.deep_copy(ok(providers[provider_id], 'DSA wired provider'))
 	provider_cfg.poll = nil
 	local provider = ok(dsa_provider.new(provider_cfg, { provider_id = provider_id,
-		run_command = require('tests.support.dsa_fixture').run_command }))
+		run_command = require('tests.support.dsa_fixture').run_plain_command }))
 
 	runfibers.run_auto(function(scope)
 		local snapshot = fibers.perform(provider:snapshot_op({}))
@@ -537,8 +540,9 @@ function T.getbox_v2_wired_surfaces_bind_to_live_dsa_observations_without_violat
 			eq(s.source.observed_surface, port)
 			eq(s.attachment.mode, 'access')
 			eq(s.attachment.segment, 'jng')
-			eq(s.observed.attachment.pvid, 32)
-			eq(#s.observed.attachment.tagged_vlans, 0, 'no tagged LAN memberships')
+			eq(s.observed.attachment.mode, 'access')
+			eq(s.observed.attachment.pvid, nil, 'no VLAN PVID on a plain bridge')
+			eq(s.observed.attachment.ingress_filter, false)
 		end
 		local wan = probe.wait_retained_payload(reader, wired_topics.surface('wan'), { timeout = 1.5 })
 		eq(wan.availability.state, 'available')
@@ -557,7 +561,10 @@ end
 function T.getbox_v2_switch_bridge_cannot_collide_with_generated_segment_bridge()
 	runfibers.run_auto(function()
 		local doc = load_doc()
-		doc.net.data.wired.bridge = 'br-jng'
+		-- Exercise the optional VLAN compiler independently of product defaults.
+		doc.net.data.wired = { bridge = 'br-jng' }
+		doc.net.data.segments.jng.vlan = { id = 32 }
+		doc.net.data.interfaces.jng.members = {}
 		local provider = openwrt_provider(doc, {})
 		local plan = fibers.perform(provider:plan_op({ intent = realised_intent(doc) }))
 		ok(plan.ok, plan.err)
@@ -581,7 +588,7 @@ function T.getbox_v2_renamed_lan_interface_keeps_one_address_and_the_dsa_members
 		local plan = fibers.perform(provider:plan_op({ intent = intent }))
 		ok(plan.ok, plan.err)
 		local net = plan.plan.raw_changes.network
-		eq(list_text(section_options(net, 'dev_bridge_lan').ports), 'br-ports.32')
+		eq(list_text(section_options(net, 'dev_bridge_lan').ports), 'lan1,lan2,lan3,lan4')
 		eq(next(section_options(net, 'dev_bridge_jng')), nil, 'no duplicate segment-named bridge')
 		eq(section_options(net, 'lan').ipaddr, '172.28.1.1')
 		local count = 0
