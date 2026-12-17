@@ -1661,6 +1661,61 @@
               "threshold": 10
             }
           ]
+        },
+        "absolute_0_5": {
+          "protocol": "http",
+          "process": [
+            {
+              "type": "DiffTrigger",
+              "diff_method": "absolute",
+              "threshold": 0.5,
+              "max_interval": 900
+            }
+          ]
+        },
+        "absolute_2": {
+          "protocol": "http",
+          "process": [
+            {
+              "type": "DiffTrigger",
+              "diff_method": "absolute",
+              "threshold": 2,
+              "max_interval": 900
+            }
+          ]
+        },
+        "absolute_5": {
+          "protocol": "http",
+          "process": [
+            {
+              "type": "DiffTrigger",
+              "diff_method": "absolute",
+              "threshold": 5,
+              "max_interval": 900
+            }
+          ]
+        },
+        "absolute_50": {
+          "protocol": "http",
+          "process": [
+            {
+              "type": "DiffTrigger",
+              "diff_method": "absolute",
+              "threshold": 50,
+              "max_interval": 900
+            }
+          ]
+        },
+        "percent_5_refresh": {
+          "protocol": "http",
+          "process": [
+            {
+              "type": "DiffTrigger",
+              "diff_method": "percent",
+              "threshold": 5,
+              "max_interval": 900
+            }
+          ]
         }
       },
       "pipelines": {
@@ -1731,16 +1786,16 @@
           "template": "any_change"
         },
         "rssi": {
-          "template": "percent_5"
+          "template": "absolute_5"
         },
         "rsrp": {
-          "template": "percent_5"
+          "template": "percent_5_refresh"
         },
         "rsrq": {
-          "template": "percent_5"
+          "template": "absolute_2"
         },
         "snr": {
-          "template": "percent_5"
+          "template": "absolute_2"
         },
         "bars": {
           "template": "any_change"
@@ -1828,6 +1883,12 @@
             {
               "type": "TimeTrigger",
               "duration": 60
+            },
+            {
+              "type": "DiffTrigger",
+              "diff_method": "percent",
+              "threshold": 5,
+              "max_interval": 900
             }
           ]
         },
@@ -1851,10 +1912,10 @@
           "template": "absolute_10"
         },
         "vin": {
-          "template": "absolute_10"
+          "template": "absolute_50"
         },
         "vsys": {
-          "template": "absolute_10"
+          "template": "absolute_50"
         },
         "iin": {
           "template": "absolute_10"
@@ -1983,13 +2044,13 @@
           "template": "percent_5"
         },
         "mem_util": {
-          "template": "any_change"
+          "template": "absolute_0_5"
         },
         "cpu_util": {
-          "template": "any_change"
+          "template": "absolute_2"
         },
         "temp": {
-          "template": "any_change"
+          "template": "absolute_2"
         },
         "curr_time": {
           "template": "any_change"
@@ -1999,6 +2060,10 @@
         },
         "hw_id": {
           "template": "any_change"
+        },
+        "heartbeat": {
+          "protocol": "http",
+          "process": []
         }
       }
     }
