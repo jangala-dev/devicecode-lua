@@ -2084,6 +2084,7 @@ function GsmModem:_autoconnect_loop()
 			modes_pending, modes_retry_at = true, 0
 		elseif which == 'state' then
 			local msg = msg_or_ver
+			if msg == nil then error('gsm card subscription closed', 0) end
 			if msg then
 				if current_state ~= msg.payload.to and
 					(msg.payload.to == 'disabled' or msg.payload.to == 'failed' or msg.payload.to == 'locked') then
@@ -2123,6 +2124,7 @@ function GsmModem:_autoconnect_loop()
 			end
 		elseif which == 'sim' then
 			local msg = msg_or_ver
+			if msg == nil then error('gsm sim_state subscription closed', 0) end
 			if msg then
 				local sim = sim_payload_from_value(msg.payload, self.sim_lock, self.sim_lock_retries, self.modem_state)
 				self:_accept_sim_state(msg.payload)
