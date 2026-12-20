@@ -82,7 +82,7 @@
     "data": {
       "schema": "devicecode.config/net/1",
       "version": 1,
-      "product": "getbox-v2",
+      "product": "getbox-v2-beta",
       "description": "Four untagged LAN ports on Jangala, separate wired WAN and one cellular uplink.",
       "segments": {
         "jng": {
@@ -383,7 +383,7 @@
     "data": {
       "schema": "devicecode.config/wired/1",
       "version": 1,
-      "product": "getbox-v2",
+      "product": "getbox-v2-beta",
       "description": "Four untagged Jangala access ports and a separate wired WAN; no tagged LAN trunks.",
       "surfaces": {
         "lan-1": {
@@ -458,7 +458,7 @@
       },
       "assembly": {
         "schema": "devicecode.device.assembly/1",
-        "product": "get-box-v2",
+        "product": "get-box-v2-beta",
         "components": {
           "gbv2-host": {
             "kind": "compute",

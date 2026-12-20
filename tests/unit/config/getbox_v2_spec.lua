@@ -1,7 +1,7 @@
 -- tests/unit/config/getbox_v2_spec.lua
 --
 -- Get Box V2 (Zbtlink ZBT-Z8106AX, MT7981) target config. Checks that
--- src/configs/getbox-v2.json loads through the config service, that every
+-- src/configs/getbox-v2-beta.json loads through the config service, that every
 -- section passes the validator its service uses, and that NET renders the
 -- DSA layout: four untagged ports on one Jangala LAN, direct WAN on eth1.
 -- The common switch VLAN is internal; no LAN socket is a tagged trunk.
@@ -19,7 +19,7 @@ local fake_hal_mod = require 'tests.support.fake_hal'
 
 local T = {}
 
-local TARGET = 'getbox-v2'
+local TARGET = 'getbox-v2-beta'
 local LAN_PORTS = { 'lan1', 'lan2', 'lan3', 'lan4' }
 local WAN_PORT = 'eth1'
 -- Ports that must never be configured: the 2.5G CPU conduit and the
