@@ -171,7 +171,7 @@ end
 -- the metrics service drops them (bigbox-ss lost temp, v0.11 lost board_revision).
 function T.bigbox_configs_send_temp_and_board_revision()
 	local cjson = require 'cjson.safe'
-	for _, target in ipairs({ 'bigbox-v1-cm', 'bigbox-v1-cm-2', 'bigbox-ss', 'getbox-v2' }) do
+	for _, target in ipairs({ 'bigbox-v1-cm', 'bigbox-v1-cm-2', 'bigbox-ss', 'getbox-v2-beta' }) do
 		local path = 'src/configs/' .. target .. '.json'
 		local f = io.open(path, 'rb') or io.open('../' .. path, 'rb')
 		assert(f, 'unable to read ' .. path)
@@ -208,11 +208,11 @@ end
 
 -- Every target with its own Wi-Fi radios sends the Wi-Fi service's metrics: client
 -- counts, session start and end, client hostname and signal, and radio channel,
--- noise and power. Without a pipeline the metrics service drops them (getbox-v2
+-- noise and power. Without a pipeline the metrics service drops them (getbox-v2-beta
 -- sent none). bigbox-ss has no radios of its own: its clients use a UniFi AP.
 function T.wifi_configs_send_wifi_metrics()
 	local cjson = require 'cjson.safe'
-	for _, target in ipairs({ 'bigbox-v1-cm', 'bigbox-v1-cm-2', 'getbox-v2' }) do
+	for _, target in ipairs({ 'bigbox-v1-cm', 'bigbox-v1-cm-2', 'getbox-v2-beta' }) do
 		local path = 'src/configs/' .. target .. '.json'
 		local f = io.open(path, 'rb') or io.open('../' .. path, 'rb')
 		assert(f, 'unable to read ' .. path)
