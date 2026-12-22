@@ -18,6 +18,7 @@ local SCHEMA_STANDARD = "devicecode.config/hal/1"
 
 local DEFAULT_Q_LEN = 10
 local DEFAULT_CONTROL_TIMEOUT_S = 30.0
+local DEFAULT_NETWORK_APPLY_TIMEOUT_S = 120.0
 local DEFAULT_MANAGER_START_TIMEOUT_S = 10.0
 local DEFAULT_MANAGER_APPLY_TIMEOUT_S = 10.0
 local DEFAULT_MANAGER_APPLY_TIMEOUTS = {
@@ -947,7 +948,13 @@ function HalService.start(conn, opts)
 			return
 		end
 
-		local reply, reply_err = dispatch_cap_ctrl(cap_entry, verb, req.payload, control_timeout_s, req)
+		local timeout_s = control_timeout_s
+		if class == 'network-config' and verb == 'apply' and type(opts.control_timeout_s) ~= 'number' then
+			-- A superseded activation still owns its transaction. Allow the next
+			-- apply to wait for it, activate, verify kernel state and finish shaping.
+			timeout_s = DEFAULT_NETWORK_APPLY_TIMEOUT_S
+		end
+		local reply, reply_err = dispatch_cap_ctrl(cap_entry, verb, req.payload, timeout_s, req)
 		if not reply then
 			if tostring(reply_err) == 'caller_abandoned' then return end
 			log('warn', 'control_dispatch_failed', {

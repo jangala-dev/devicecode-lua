@@ -32,6 +32,9 @@ local backpressure = require 'services.net.backpressure'
 local gsm_uplink_watch = require 'services.net.gsm_uplink_watch'
 local intent_realiser = require 'services.net.intent_realiser'
 local backhaul_model = require 'services.net.backhaul_model'
+local wired_layout = require 'services.net.wired_layout'
+local bus_cleanup = require 'devicecode.support.bus_cleanup'
+local tablex = require 'shared.table'
 local active_uplink_mod = require 'services.net.active_uplink'
 local wan_policy = require 'services.net.wan_policy'
 
@@ -584,6 +587,9 @@ end
 
 local function start_apply_for_intent(state, intent, reason)
 	local apply_intent = realise_intent(state, intent)
+	local wired_err
+	apply_intent, wired_err = wired_layout.compile(apply_intent, state.wired_layout)
+	if not apply_intent then return nil, wired_err end
 	state.base_intent = intent
 	state.last_realised_source_fingerprint = realised_fingerprint(state, intent)
 	local generation = apply_intent.generation
@@ -665,6 +671,12 @@ local function reconcile_apply_admission(state, reason)
 	if state.active_apply ~= nil then return true, nil end
 	local intent = state.pending_intent
 	if not intent then return true, nil end
+	local compiled, wired_err = wired_layout.compile(realise_intent(state, intent), state.wired_layout)
+	if not compiled then
+		state.model:update(function(m) m.state = 'waiting_for_wired'; m.ready = false; m.reason = wired_err; return m end)
+		mark_summary_dirty(state)
+		return publish_snapshot(state)
+	end
 	if not dependency_effectively_available(state, 'network_config') then
 		local wait_reason = state.pending_apply_reason or 'network_config_unavailable'
 		set_status(state.svc, 'waiting_for_hal', { reason = wait_reason })
@@ -1429,9 +1441,29 @@ local function handle_interface_restart_retry_due(state, ev)
 	return true, nil
 end
 
+local function handle_wired_layout(state, ev)
+	local rec = ev.ev
+	if not rec then state.wired_layout_watch = nil end
+	if rec and rec.op == 'replay_done' then return true, nil end
+	local layout = rec and rec.op ~= 'unretain' and rec.payload or nil
+	if tablex.deep_equal(state.wired_layout, layout) then return true, nil end
+	state.wired_layout = tablex.deep_copy(layout)
+	if not state.base_intent or not state.base_intent.wired then return true, nil end
+	local intent = tablex.deep_copy(state.base_intent)
+	intent.generation = state.next_generation
+	state.next_generation = state.next_generation + 1
+	state.base_intent = intent
+	cancel_active_generation(state, 'wired_layout_changed')
+	local ok, err = accept_pending_intent(state, intent, 'wired_layout_changed')
+	if ok ~= true then return nil, err end
+	return reconcile_apply_admission(state, 'wired_layout_changed')
+end
+
 local function handle_event(state, ev)
 	state.current_event_kind = ev and ev.kind or nil
-	if ev.kind == 'config_changed' then
+	if ev.kind == 'wired_layout_changed' then
+		return handle_wired_layout(state, ev)
+	elseif ev.kind == 'config_changed' then
 		return handle_config_changed(state, ev)
 	elseif ev.kind == 'net_apply_done' then
 		return handle_apply_done(state, ev)
@@ -1493,6 +1525,7 @@ function M.run(scope, params)
 	local dirty = publisher.mark_all(publisher.new_dirty_state())
 	local cfg_watch
 	local gsm_watch
+	local wired_watch
 
 	if conn then
 		local werr
@@ -1503,6 +1536,9 @@ function M.run(scope, params)
 			closed_kind = 'config_closed',
 		})
 		if not cfg_watch then error(werr or 'net config watch failed', 2) end
+
+		wired_watch = assert(bus_cleanup.watch_retained(conn, { 'state', 'wired', 'layout' },
+			{ replay = true, queue_len = 8, full = 'reject_newest' }))
 
 		if params.gsm_uplink_watch ~= false then
 			local gerr
@@ -1536,6 +1572,7 @@ function M.run(scope, params)
 		dirty = dirty,
 		config_watch = cfg_watch,
 		gsm_uplink_watch = gsm_watch,
+		wired_layout_watch = wired_watch,
 		observed_sub = nil,
 		observer = nil,
 		observe = params.observe ~= false,
@@ -1590,6 +1627,7 @@ function M.run(scope, params)
 		stop_observer(state, reason)
 		if cfg_watch then cfg_watch:close(); cfg_watch = nil end
 		if gsm_watch then gsm_watch:close(); gsm_watch = nil end
+		if wired_watch then bus_cleanup.unwatch_retained(conn, wired_watch) end
 		cap_deps:terminate(reason)
 		done_tx:close(reason)
 		publisher.cleanup_now(conn, published)
