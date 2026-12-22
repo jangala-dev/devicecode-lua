@@ -337,6 +337,108 @@ function M.test_event_queue_overflow_for_completion_fails_observing_service()
 end
 
 
+function M.test_context_event_burst_larger_than_event_queue_keeps_service_and_order()
+	run_virtual_fibers.run_auto(function (scope)
+		local child = ok(scope:child())
+		local tx, rx = mailbox.new(1, { full = 'reject_newest' })
+		ok(child:spawn(function ()
+			local b = bus.new()
+			local root = b:connect({ origin_base = { kind = 'local' } })
+			local svc = ok(http_service.open_handle(root, {
+				driver = fake_driver(), id = 'main', event_queue_len = 4, max_event_history = 64,
+			}))
+			return fibers.perform(tx:send_op(svc))
+		end))
+		local svc = ok(fibers.perform(rx:recv_op()))
+		yield_many(5)
+		-- Many clients go at once (for example follow streams finding their clients
+		-- gone on the same tick): more context events than the queue holds, reported
+		-- without yielding to the coordinator.
+		local n = 6
+		local want = {}
+		for _, kind in ipairs({ 'context_admitted', 'context_terminated' }) do
+			for i = 1, n do
+				ok(svc:_submit_registry_event({
+					kind = kind, listener_id = 'l1', context_id = 'c' .. i, generation = svc._generation,
+				}, 'http_listener_context_event_report_failed'))
+				want[#want + 1] = kind .. ':c' .. i
+			end
+		end
+		yield_until(function ()
+			local rec = svc._state.contexts['c' .. n]
+			return rec and rec.state == 'terminated'
+		end, 'the coordinator should receive every context event')
+		local seen = {}
+		for _, ev in ipairs(svc:events()) do
+			if ev.kind == 'context_admitted' or ev.kind == 'context_terminated' then
+				seen[#seen + 1] = ev.kind .. ':' .. tostring(ev.context_id)
+			end
+		end
+		eq(table.concat(seen, ','), table.concat(want, ','), 'context events should reach the coordinator in order')
+		child:cancel('test_done')
+		local st = fibers.perform(child:join_op())
+		eq(st, 'cancelled', 'the service should not fail on a full event queue')
+	end)
+end
+
+function M.test_event_overflow_past_its_bound_fails_observing_service()
+	run_virtual_fibers.run_auto(function (scope)
+		local child = ok(scope:child())
+		local tx, rx = mailbox.new(1, { full = 'reject_newest' })
+		ok(child:spawn(function ()
+			local b = bus.new()
+			local root = b:connect({ origin_base = { kind = 'local' } })
+			local svc = ok(http_service.open_handle(root, {
+				driver = fake_driver(), id = 'main', max_event_overflow = 0,
+			}))
+			return fibers.perform(tx:send_op(svc))
+		end))
+		local svc = ok(fibers.perform(rx:recv_op()))
+		yield_many(5)
+		-- A queue that is always full, and no room to wait in the overflow.
+		svc._event_tx = {
+			send_op = function () return fibers.always(false, 'full') end,
+		}
+		local label = 'http_listener_context_event_report_failed'
+		local admitted, err = svc:_submit_registry_event({
+			kind = 'context_admitted', listener_id = 'l1', context_id = 'c1', generation = svc._generation,
+		}, label)
+		eq(admitted, nil)
+		ok(tostring(err):match(label .. ': overflow_full'), 'a full overflow should report overflow_full')
+		local st, _, primary = fibers.perform(child:join_op())
+		eq(st, 'failed')
+		ok(tostring(primary):match('overflow_full'))
+	end)
+end
+
+function M.test_late_event_after_terminate_with_overflow_is_benign()
+	run_virtual_fibers.run_auto(function (scope)
+		local child = ok(scope:child())
+		local tx, rx = mailbox.new(1, { full = 'reject_newest' })
+		ok(child:spawn(function ()
+			local b = bus.new()
+			local root = b:connect({ origin_base = { kind = 'local' } })
+			local svc = ok(http_service.open_handle(root, {
+				driver = fake_driver(), id = 'main', event_queue_len = 1, max_event_overflow = 1,
+			}))
+			return fibers.perform(tx:send_op(svc))
+		end))
+		local svc = ok(fibers.perform(rx:recv_op()))
+		yield_many(5)
+		local port = svc:_event_port({ source = 'test' }, { label = 'http_backend_done_report_failed' })
+		for i = 1, 3 do
+			svc:_submit_event({ kind = 'context_admitted', listener_id = 'l1', context_id = 'c' .. i,
+				generation = svc._generation }, 'http_listener_context_event_report_failed')
+		end
+		svc:terminate('test_done')
+		local reported, err = port:emit_required({ kind = 'backend_done' })
+		eq(reported, true, 'a late event after terminate should be benign: ' .. tostring(err))
+		child:cancel('test_done')
+		local st = fibers.perform(child:join_op())
+		eq(st, 'cancelled', 'a late event after terminate should not fail the service')
+	end)
+end
+
 function M.test_bus_request_abandonment_cancels_admitted_http_operation()
 	run_virtual_fibers.run_auto(function ()
 		local b = bus.new()
