@@ -31,6 +31,61 @@ DEVICECODE_CONFIG_DIR=/path/to/config/dir \
 CONFIG_TARGET=config \
 luajit main.lua
 ```
+## Diagnostic telemetry pipelines
+
+The shipped BigBox configs use change-driven reporting to retain diagnostic
+movement while suppressing repeated small fluctuations. Absolute differences
+are measured from the last accepted value, so gradual growth accumulates into
+a report. Processing state is separate for each device/metric/modem endpoint.
+
+| Metric | Pipeline |
+| --- | --- |
+| System CPU utilisation | Absolute change of 2 percentage points |
+| System memory utilisation | Absolute change of 0.5 percentage points |
+| System temperature, where configured | Absolute change of 2 degrees C |
+| Modem SNR / RSRQ | Absolute change of 2 dB |
+| Modem RSSI | Absolute change of 5 dB |
+| Modem RSRP | Existing 5% relative step, with periodic refresh |
+| MCU charger `vin` / `vsys` | Absolute change of 50 mV |
+| MCU allocation, both v1 targets | Existing 60-second time trigger, then 5% relative change |
+| `system.heartbeat` | Unfiltered constant `1`, refreshed every 30 seconds and coalesced into one-minute publishes |
+
+All listed change filters include `max_interval: 900`. The first observation
+passes, then a reading passes when either its change reaches the threshold or
+15 minutes have elapsed since the last accepted reading. A qualifying change
+does not wait for that interval. Refresh uses the next available input sample;
+it does not invent readings while a sensor is unavailable. The interval resets
+on any accepted reading and is separate for every endpoint. This extends the
+existing `DiffTrigger`; old pipelines without `max_interval` behave as before.
+
+The independent heartbeat fiber starts immediately and does not wait for
+configuration or HAL sensor reads. Its empty processing pipeline lets repeated
+constant values reach the cloud. Refreshing twice per publish period keeps the
+sample at most 30 seconds old at a normal publish boundary; coalescing still
+produces only one heartbeat record per publish. It reports service liveness; it does not
+establish that every hardware capability is healthy. Cloud publishing remains
+at 60 seconds in all shipped configs, inside the existing two-minute online
+window during normal delivery.
+
+These initial thresholds were selected from seven days of Grafana telemetry
+and a one-hour local capture. Both v1 targets use the same MCU allocation
+pipeline. The 5% filter suppressed most records on CM, but almost none on CM-2
+in the observed capture because its allocation swings were larger.
+RSRP retains its existing relative step because smaller absolute steps could
+increase traffic.
+
+No additional time gates are placed ahead of CPU, memory, temperature, modem
+signal or charger-voltage changes. Existing fault-state pipelines remain on
+any-change. Sampling and HTTP publish intervals are unchanged, so the filters
+do not guarantee capture or delivery of sub-minute faults. Delta triggers do
+not replace board-specific fault/limit detection.
+
+CPU values retain their existing instantaneous meaning; sustained-load and
+memory-growth diagnosis belongs in cloud trend analysis. Unchanged gauges
+refresh on the next available reading after 15 minutes. Use last-known values with their
+timestamps and time-weighted aggregation: record-weighted daily averages are
+biased by change-driven reporting.
+
 ## Build
 
 Run `make build-all` to copy sources into `build/` and inject secrets into config files.
