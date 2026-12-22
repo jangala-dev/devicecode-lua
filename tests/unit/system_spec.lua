@@ -294,4 +294,34 @@ function T.a_failed_reboot_is_tried_again()
 	assert_eq(failures, 2, 'expected each failure to be logged')
 end
 
+function T.cloud_heartbeat_runs_without_config_or_capabilities_and_refreshes_every_half_minute()
+	local runfibers = require 'tests.support.run_fibers'
+	local time_harness = require 'tests.support.time_harness'
+	runfibers.run(function(scope)
+		local clock = virtual_time.install({ monotonic = 0, realtime = 1700000000 })
+		scope:finally(function() clock:restore() end)
+		local samples = {}
+		local svc = {
+			obs_metric = function(_, name, payload)
+				assert_eq(name, 'heartbeat')
+				assert_eq(table.concat(payload.namespace, '.'), 'system.heartbeat')
+				assert_eq(payload.value, 1)
+				samples[#samples + 1] = clock:monotonic()
+			end,
+		}
+		assert(scope:spawn(system._test.cloud_heartbeat_fiber, svc))
+		time_harness.flush_ticks(20)
+		assert_eq(#samples, 1, 'heartbeat should start immediately without HAL/config')
+		clock:advance(29)
+		time_harness.flush_ticks(20)
+		assert_eq(#samples, 1)
+		clock:advance(1)
+		time_harness.flush_ticks(20)
+		assert_eq(#samples, 2)
+		clock:advance(30)
+		time_harness.flush_ticks(20)
+		assert_eq(#samples, 3, 'an unchanged heartbeat must repeat')
+	end, { timeout = 180 })
+end
+
 return T
