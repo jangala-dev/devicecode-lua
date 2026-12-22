@@ -258,36 +258,25 @@ function Modems:clean_boot(targets, require_at)
 	return self:wait(targets, 'disabled', old_ids, require_at), old_ids
 end
 
----Run AT commands with ModemManager paused; a remote watchdog always resumes it.
+---Run AT commands through the deployed ModemManager transport; keep MM running.
 ---@param modem OnboxModemInfo
 ---@param commands string[]
 ---@return OnboxCommandResult
 function Modems:probe(modem, commands)
 	assert(#commands > 0, 'AT probe requires at least one command')
-	assert(modem.at_port and modem.at_port ~= '',
-		'No AT port reported by ModemManager for modem …' .. (modem.imei or ''):sub(-4))
+	assert(type(modem.id) == 'string' and modem.id:match('^%d+$'),
+		'No ModemManager object for modem …' .. (modem.imei or ''):sub(-4))
 	if not self.probe_uploaded then
 		local module_path = assert(package.searchpath('onbox.support.modem', package.path))
 		local directory = assert(stdlib.realpath(module_path)):match('^(.*)/[^/]+$')
 		self.box.ssh:upload(directory .. '/at_probe.lua', self.box.remote .. '/at_probe.lua')
 		self.probe_uploaded = true
 	end
-	local watchdog = #commands * 4 + 12
-	local remote = [[
-        onbox_mm_pid=$(pidof ModemManager)
-        [ -n "$onbox_mm_pid" ] || exit 1
-        trap 'kill -CONT "$onbox_mm_pid" 2>/dev/null; kill "$onbox_guard" 2>/dev/null || true' EXIT HUP INT TERM
-        (sleep ]] .. watchdog .. [[; kill -CONT "$onbox_mm_pid" 2>/dev/null) >/dev/null 2>&1 & onbox_guard=$!
-        kill -STOP "$onbox_mm_pid" || exit 1
-        luajit ]] .. quote(self.box.remote .. '/at_probe.lua') .. ' ' .. quote(self.box.args.runtime)
-		.. ' ' .. quote(modem.at_port)
+	local address = '/org/freedesktop/ModemManager1/Modem/' .. modem.id
+	local remote = 'luajit ' .. quote(self.box.remote .. '/at_probe.lua') .. ' ' .. quote(self.box.args.runtime)
+		.. ' ' .. quote(address)
 	for _, command in ipairs(commands) do remote = remote .. ' ' .. quote(command) end
-	return self.box.ssh:run(remote, { timeout = watchdog + 5, check = false })
-end
-
----@return nil
-function Modems:resume_manager()
-	self.box.ssh:run('kill -CONT $(pidof ModemManager) 2>/dev/null || true')
+	return self.box.ssh:run(remote, { timeout = #commands * 4 + 5, check = false })
 end
 
 ---@return table<string, string>
