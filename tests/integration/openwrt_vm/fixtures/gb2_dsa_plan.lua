@@ -3,7 +3,7 @@ package.path = './src/?.lua;./src/?/init.lua;./vendor/lua-fibers/src/?.lua;' ..
 	'./vendor/lua-bus/src/?.lua;./vendor/lua-trie/src/?.lua;' .. package.path
 local json = require 'cjson.safe'
 local fibers = require 'fibers'
-local doc = assert(json.decode(assert(io.open('src/configs/getbox-v2.json')):read('*a')))
+local doc = assert(json.decode(assert(io.open('src/configs/getbox-v2-beta.json')):read('*a')))
 local intent = assert(require('services.net.config').normalise(doc.net))
 intent = require('services.net.intent_realiser').realise(intent, {})
 local wired = assert(require('services.wired.config').normalise(doc.wired))

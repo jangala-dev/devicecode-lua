@@ -166,7 +166,7 @@ can then check expected kernel state and every observation group:
 ```sh
 # Run locally on the bench box, from a checkout with dependencies present.
 touch /tmp/gb2-safe-bench
-GB2_SAFE_BENCH=1 luajit tools/gb2-switch-readback.lua src/configs/getbox-v2.json
+GB2_SAFE_BENCH=1 luajit tools/gb2-switch-readback.lua src/configs/getbox-v2-beta.json
 ```
 
 It performs no UCI writes, network reloads, control RPCs or SSH. Use an effective
