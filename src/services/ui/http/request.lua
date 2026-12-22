@@ -3,6 +3,8 @@
 -- One HTTP request lifetime.
 
 local fibers        = require 'fibers'
+local op            = require 'fibers.op'
+local sleep         = require 'fibers.sleep'
 local response_mod  = require 'services.ui.http.response'
 local routes        = require 'services.ui.http.routes'
 local static        = require 'services.ui.http.static'
@@ -23,6 +25,11 @@ local ok_http_headers, http_headers = pcall(require, 'services.http.headers')
 if not ok_http_headers then http_headers = nil end
 
 local M = {}
+
+-- A log follow stream only writes when a new log record matches, so a client that has
+-- gone away is noticed only by a later failed write. The keepalive comment makes that
+-- write happen on a quiet box too, so the follower and its queued records are released.
+local LOG_FOLLOW_KEEPALIVE_S = 15
 
 local UPDATE_COMMIT_TOPIC = { 'cap', 'update-manager', 'main', 'rpc', 'commit-job' }
 local function monitor_rpc_topic(method) return { 'cap', 'monitor', 'main', 'rpc', method } end
@@ -415,10 +422,18 @@ local function handle_logs_follow(scope, owner, deps)
 		['connection'] = 'keep-alive',
 	}))
 	local encode = deps.encode_json or default_encode_json
+	local keepalive_s = deps.log_follow_keepalive_s or LOG_FOLLOW_KEEPALIVE_S
 	while true do
-		local ev, rerr = fibers.perform(feed:recv_op())
-		if ev == nil then return { status = 'closed', err = rerr } end
-		perform_response(owner:write_chunk_op(sse.frame_event(ev, encode)))
+		local which, ev, rerr = fibers.perform(op.named_choice {
+			event     = feed:recv_op(),
+			keepalive = sleep.sleep_op(keepalive_s),
+		})
+		if which == 'keepalive' then
+			perform_response(owner:write_chunk_op(': keepalive\n\n'))
+		else
+			if ev == nil then return { status = 'closed', err = rerr } end
+			perform_response(owner:write_chunk_op(sse.frame_event(ev, encode)))
+		end
 	end
 end
 
