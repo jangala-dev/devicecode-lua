@@ -1181,7 +1181,7 @@ end
 function tests.test_bigbox_configs_fall_back_to_the_normal_route()
 	local cjson = require 'cjson.safe'
 	local mwan3 = require 'services.hal.backends.network.providers.openwrt.mwan3'
-	for _, target in ipairs({ 'bigbox-ss', 'bigbox-v1-cm', 'bigbox-v1-cm-2', 'getbox-v2' }) do
+	for _, target in ipairs({ 'bigbox-ss', 'bigbox-v1-cm', 'bigbox-v1-cm-2', 'getbox-v2-beta' }) do
 		local doc = ok(cjson.decode(ok(read_project_file('src/configs/' .. target .. '.json'))))
 		local net_intent = ok(net_config.normalise(doc.net, { rev = 1 }))
 		local ctx = ok(names.allocate(net_intent))
@@ -1248,7 +1248,7 @@ function tests.test_bigbox_targets_render_v09_uplink_health_timing()
 	local cjson = require 'cjson.safe'
 	local mwan3 = require 'services.hal.backends.network.providers.openwrt.mwan3'
 	local want = { interval = 5, down = 3, up = 3, timeout = 2, failure_interval = 1, recovery_interval = 1 }
-	for _, target in ipairs({ 'bigbox-ss', 'bigbox-v1-cm', 'bigbox-v1-cm-2', 'getbox-v2' }) do
+	for _, target in ipairs({ 'bigbox-ss', 'bigbox-v1-cm', 'bigbox-v1-cm-2', 'getbox-v2-beta' }) do
 		local doc = ok(cjson.decode(ok(read_project_file('src/configs/' .. target .. '.json'))))
 		local net_intent = ok(net_config.normalise(doc.net, { rev = 1 }))
 		local ctx = ok(names.allocate(net_intent))

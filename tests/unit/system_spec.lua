@@ -80,8 +80,8 @@ function T.publish_platform_identity_omits_empty_board_revision()
 				return op.always({
 					ok = true,
 					reason = {
-						hw_revision = 'getbox-v2 1.0',
-						fw_version = 'getbox-v2-v0.0.0',
+						hw_revision = 'getbox-v2-beta 1.0',
+						fw_version = 'getbox-v2-beta-v0.0.0',
 						serial = 'test-serial-0001',
 						board_revision = '',
 					},
@@ -91,8 +91,8 @@ function T.publish_platform_identity_omits_empty_board_revision()
 
 		assert_true(system._test.publish_platform_identity_metrics(svc, cap, 0.1))
 		assert_eq(metrics.board_revision, nil)
-		assert_eq(metrics.hw_id.value, 'getbox-v2 1.0')
-		assert_eq(metrics.fw_id.value, 'getbox-v2-v0.0.0')
+		assert_eq(metrics.hw_id.value, 'getbox-v2-beta 1.0')
+		assert_eq(metrics.fw_id.value, 'getbox-v2-beta-v0.0.0')
 	end)
 end
 
