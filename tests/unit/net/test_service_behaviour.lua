@@ -45,6 +45,9 @@ local function success_hal(calls)
 				intent_rev = intent.rev,
 			})
 		end,
+		set_interface_state_op = function (_, req)
+			return op.always({ ok = true, backend = 'test', interface = req and req.interface })
+		end,
 	}
 end
 
@@ -581,6 +584,194 @@ function tests.test_gsm_restart_retry_dropped_when_config_removes_member()
 		child:cancel('test complete')
 		fibers.perform(child:join_op())
 	end)
+end
+
+-- netifd doesn't start the cellular WAN interface itself: net starts it while
+-- its modem is connected, and stops it otherwise, so no DHCP runs on a modem
+-- port that can't carry anything.
+function tests.test_gsm_member_interface_runs_only_while_connected()
+	local marker = fresh_marker()
+	run_virtual_fibers.run_auto(function (scope)
+		local b = busmod.new()
+		local conn = b:connect()
+		local writer = b:connect()
+		local reader = b:connect()
+		local calls, actions = {}, {}
+
+		local hal = success_hal(calls)
+		hal.restart_interface_op = function (_, req)
+			actions[#actions + 1] = 'restart ' .. req.interface
+			return op.always({ ok = true, backend = 'test', interface = req.interface })
+		end
+		hal.set_interface_state_op = function (_, req)
+			actions[#actions + 1] = req.state .. ' ' .. req.interface
+			return op.always({ ok = true, backend = 'test', interface = req.interface })
+		end
+
+		local function config(extra_segment)
+			local c = cfg()
+			c.wan = {
+				members = {
+					modem_primary = { interface = 'modem_primary', source = { kind = 'gsm-uplink', id = 'primary' } },
+				},
+			}
+			if extra_segment then
+				c.segments.guest = { kind = 'lan', vlan = 20, addressing = { ipv4 = { mode = 'static', cidr = '172.28.20.1/24' } } }
+			end
+			return c
+		end
+		local function uplink(connected)
+			conn:retain(topics.gsm_uplink('primary'), { connected = connected, available = true, linux = { ifname = 'wwan0' } })
+		end
+		local function settle() fibers.perform(sleep.sleep_op(0.3)) end
+		local function since(n)
+			local out = {}
+			for i = n + 1, #actions do out[#out + 1] = actions[i] end
+			return table.concat(out, ',')
+		end
+		local function wait_running(rev)
+			local view = reader:retained_view(topics.summary())
+			probe.wait_versioned_until('net running config rev ' .. rev,
+				function () return view:version() end,
+				function (seen) return view:changed_op(seen) end,
+				function ()
+					local msg = view:get(topics.summary())
+					local payload = msg and msg.payload
+					return payload and payload.state == 'running' and payload.config and payload.config.rev == rev
+						and payload or nil
+				end,
+				{ timeout = 0.5 })
+			view:close()
+		end
+
+		uplink(false)
+		retain_network_config_status(conn, 'available')
+		local child = start_service(scope, conn, {
+			conn = conn,
+			hal = hal,
+			observe = false,
+			boot_window_s = math.huge,
+			start_marker = marker,
+		})
+		writer:retain(topics.config(), { rev = 1, data = config() })
+		wait_running(1)
+		settle()
+
+		local applied = calls[#calls].intent.interfaces.modem_primary
+		ok(applied, 'modem interface realised while disconnected')
+		eq(applied.autostart, false, 'netifd must not start it')
+		local seen = since(0)
+		ok(not seen:find('up', 1, true) and not seen:find('restart', 1, true), 'no start while disconnected: ' .. seen)
+		ok(seen:find('down modem_primary', 1, true), 'stopped while disconnected: ' .. seen)
+
+		-- First connect since boot: start it, without the restart that races mwan3.
+		local n = #actions
+		uplink(true)
+		settle()
+		eq(since(n), 'up modem_primary')
+
+		n = #actions
+		uplink(false)
+		settle()
+		eq(since(n), 'down modem_primary')
+
+		-- Reconnect: restart, so DHCP takes a new lease.
+		n = #actions
+		uplink(true)
+		settle()
+		eq(since(n), 'restart modem_primary')
+
+		-- An apply while connected starts it again (nothing if it is up), never stops it.
+		n = #actions
+		writer:retain(topics.config(), { rev = 2, data = config(true) })
+		wait_running(2)
+		settle()
+		eq(since(n), 'up modem_primary')
+
+		-- An apply while disconnected leaves it stopped.
+		uplink(false)
+		settle()
+		n = #actions
+		writer:retain(topics.config(), { rev = 3, data = config() })
+		wait_running(3)
+		settle()
+		eq(since(n), 'down modem_primary')
+
+		child:cancel('test complete')
+		fibers.perform(child:join_op())
+	end)
+	os.remove(marker)
+end
+
+-- HAL takes restart and up/down through separate endpoints, so net must not
+-- send the next action for an interface until the last one has finished.
+function tests.test_gsm_member_interface_actions_run_one_at_a_time()
+	local marker = fresh_marker()
+	run_virtual_fibers.run_auto(function (scope)
+		local b = busmod.new()
+		local conn = b:connect()
+		local reader = b:connect()
+		local calls, log = {}, {}
+		local delay = { down = 0.2 }
+
+		local function action_op(name, req)
+			log[#log + 1] = 'begin ' .. name
+			return sleep.sleep_op(delay[name] or 0):wrap(function ()
+				log[#log + 1] = 'end ' .. name
+				return { ok = true, backend = 'test', interface = req.interface }
+			end)
+		end
+		local hal = success_hal(calls)
+		hal.restart_interface_op = function (_, req) return action_op('restart', req) end
+		hal.set_interface_state_op = function (_, req) return action_op(req.state, req) end
+
+		local c = cfg()
+		c.wan = {
+			members = {
+				modem_primary = { interface = 'modem_primary', source = { kind = 'gsm-uplink', id = 'primary' } },
+			},
+		}
+		local function uplink(connected)
+			conn:retain(topics.gsm_uplink('primary'), { connected = connected, available = true, linux = { ifname = 'wwan0' } })
+		end
+
+		uplink(true)
+		retain_network_config_status(conn, 'available')
+		local child = start_service(scope, conn, {
+			conn = conn,
+			config = c,
+			rev = 36,
+			hal = hal,
+			observe = false,
+			boot_window_s = math.huge,
+			start_marker = marker,
+		})
+		local view = reader:retained_view(topics.summary())
+		probe.wait_versioned_until('net running summary for ordered interface actions',
+			function () return view:version() end,
+			function (seen) return view:changed_op(seen) end,
+			function ()
+				local msg = view:get(topics.summary())
+				return msg and msg.payload and msg.payload.state == 'running' and msg.payload or nil
+			end,
+			{ timeout = 0.5 })
+		view:close()
+		fibers.perform(sleep.sleep_op(0.5))
+
+		-- A slow stop, then at once a reconnect and a report that changes nothing.
+		local n = #log
+		uplink(false)
+		uplink(true)
+		uplink(true)
+		fibers.perform(sleep.sleep_op(1))
+		local seen = {}
+		for i = n + 1, #log do seen[#seen + 1] = log[i] end
+		eq(table.concat(seen, ','), 'begin down,end down,begin restart,end restart')
+
+		child:cancel('test complete')
+		fibers.perform(child:join_op())
+	end)
+	os.remove(marker)
 end
 
 function tests.test_counter_metrics_publish_generic_topics_with_member_namespaces()

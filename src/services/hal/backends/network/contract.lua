@@ -17,6 +17,7 @@ local REQUIRED_OPS = {
 	'apply_live_weights_op',
 	'apply_shaping_op',
 	'restart_interface_op',
+	'set_interface_state_op',
 	'speedtest_op',
 }
 
