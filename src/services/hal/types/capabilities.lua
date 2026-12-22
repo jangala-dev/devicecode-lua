@@ -150,6 +150,7 @@ function new.NetworkConfigCapability(id, control_ch)
 		'apply_live_weights',
 		'apply_shaping',
 		'restart_interface',
+		'set_interface_state',
 	})
 end
 

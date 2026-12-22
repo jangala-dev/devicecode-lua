@@ -428,6 +428,45 @@ function tests.test_restart_interface_runs_ifup_on_generated_interface_name()
 	end)
 end
 
+function tests.test_set_interface_state_starts_or_stops_without_a_restart()
+	fibers.run(function()
+		local argv_seen
+		local provider = ok(provider_loader.new({
+			provider = 'openwrt', allow_fake_uci = true, mwan3_hotplug_guard = false,
+		}, {}))
+		provider.shaper_run_cmd = function(argv)
+			argv_seen = argv
+			return true, nil
+		end
+
+		local result = fibers.perform(provider:set_interface_state_op({ interface = 'modem_primary', state = 'up' }))
+		eq(result.ok, false)
+		eq(argv_seen, nil, 'no command without a name context')
+
+		provider._last_name_ctx = ok(names.allocate({
+			interfaces = { modem_primary = { kind = 'direct', role = 'wan', endpoint = { ifname = 'wwan0' } } },
+			wan = { members = { modem_primary = { interface = 'modem_primary' } } },
+		}))
+		result = fibers.perform(provider:set_interface_state_op({ interface = 'modem_primary', state = 'up' }))
+		eq(result.ok, true)
+		eq(result.interface, 'mopri79e')
+		eq(argv_s(argv_seen), 'ubus call network.interface.mopri79e up')
+
+		result = fibers.perform(provider:set_interface_state_op({ interface = 'modem_primary', state = 'down' }))
+		eq(result.ok, true)
+		eq(argv_s(argv_seen), 'ubus call network.interface.mopri79e down')
+
+		argv_seen = nil
+		result = fibers.perform(provider:set_interface_state_op({ interface = 'modem_primary', state = 'restart' }))
+		eq(result.ok, false)
+		eq(argv_seen, nil, 'only up and down are accepted')
+		result = fibers.perform(provider:set_interface_state_op({ interface = 'modem_secondary', state = 'up' }))
+		eq(result.ok, false)
+		eq(argv_seen, nil, 'unknown interface must not run a command')
+		provider:terminate('test complete')
+	end)
+end
+
 -- Runs a restart with mwan3's state files given by `states` (changed by `step`
 -- after each check). Returns the repair commands run and the provider's log.
 local function restart_with_mwan3_states(states, opts)
@@ -927,6 +966,34 @@ local function find_change(changes, fields)
 		if ok then return ch end
 	end
 	return nil
+end
+
+function tests.test_cellular_wan_interface_renders_with_autostart_off()
+	fibers.run(function()
+		local modem_intent = {
+			rev = 1,
+			generation = 1,
+			segments = {},
+			interfaces = {
+				modem_primary = {
+					kind = 'direct', role = 'wan', enabled = true, autostart = false,
+					endpoint = { ifname = 'wwan0' },
+					addressing = { ipv4 = { mode = 'dhcp', peerdns = false, metric = 12 } },
+					firewall = { zone = 'wan' }, dhcp = { enabled = false },
+				},
+			},
+			firewall = { zones = { wan = { masq = true } }, policies = {}, rules = {} },
+			routing = {}, dns = {}, dhcp = {}, vpn = {}, diagnostics = {},
+			wan = { enabled = true, members = { modem_primary = { interface = 'modem_primary', mwan_metric = 1, weight = 1 } } },
+		}
+		local provider = ok(provider_loader.new({ provider = 'openwrt', allow_fake_uci = true }, {}))
+		local plan = fibers.perform(provider:plan_op({ intent = modem_intent }))
+		eq(plan.ok, true)
+		local changes = plan.plan and plan.plan.raw_changes and plan.plan.raw_changes.network or {}
+		ok(find_change(changes, { section = 'mopri79e', option = 'auto', value = '0' }), 'netifd must not start it')
+		ok(find_change(changes, { section = 'mopri79e', option = 'disabled', value = '0' }), 'ifup must still work')
+		provider:terminate('test complete')
+	end)
 end
 
 function tests.test_bigbox_net_intent_still_renders_openwrt_segment_trunk_independent_of_wired_assembly()
