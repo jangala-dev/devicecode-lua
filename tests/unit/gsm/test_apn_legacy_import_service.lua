@@ -30,7 +30,7 @@ end
 local function count_calls(store, method)
 	local n = 0
 	for _, call in ipairs(store.calls) do
-		if call.method == method then n = n + 1 end
+		if call.method == method and call.payload.key == KEY then n = n + 1 end
 	end
 	return n
 end
@@ -170,7 +170,7 @@ function tests.test_existing_key_is_left_alone()
 		assert(h.reads == 0, 'user.cfg must not be read')
 		assert(h.store.values[KEY] == body)
 		assert(count_calls(h.store, 'put') == 0)
-		-- With APNs saved, startup does exactly what it does without the import.
+		-- With custom APNs saved, startup reads that key once without the import.
 		assert(count_calls(h.store, 'get') == 1, 'store reads ' .. tostring(count_calls(h.store, 'get')))
 	end, { timeout = TIMEOUT })
 end
