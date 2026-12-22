@@ -939,6 +939,48 @@
             }
           ]
         },
+        "session_start": {
+          "protocol": "http",
+          "process": []
+        },
+        "session_end": {
+          "protocol": "http",
+          "process": []
+        },
+        "hostname": {
+          "template": "any_change"
+        },
+        "signal": {
+          "template": "percent_5"
+        },
+        "power": {
+          "protocol": "http",
+          "process": [
+            {
+              "type": "DiffTrigger",
+              "diff_method": "percent",
+              "threshold": 10,
+              "initial_val": 0
+            }
+          ]
+        },
+        "channel": {
+          "template": "any_change"
+        },
+        "noise": {
+          "protocol": "http",
+          "process": [
+            {
+              "type": "DiffTrigger",
+              "diff_method": "percent",
+              "threshold": 10,
+              "initial_val": 0
+            }
+          ]
+        },
+        "num_sta": {
+          "template": "percent_5"
+        },
         "mem_util": {
           "template": "any_change"
         },
