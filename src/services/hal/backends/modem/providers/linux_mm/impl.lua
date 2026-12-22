@@ -321,12 +321,18 @@ local function read_modem_info(address)
 	return parse_modem_info_json(output)
 end
 
+-- mmcli's answer for modems without firmware status support (Quectel EM12-G).
+local FIRMWARE_STATUS_UNSUPPORTED = "firmware status unsupported"
+
 ---@param identity ModemIdentity
 ---@return string?
 ---@return string error
 local function read_firmware_version(identity)
 	local output, err = run_command(identity.address, { "mmcli", "-m", identity.address, "--firmware-status" })
 	if not output then
+		if tostring(err):find(FIRMWARE_STATUS_UNSUPPORTED, 1, true) then
+			return nil, FIRMWARE_STATUS_UNSUPPORTED
+		end
 		return nil, err
 	end
 
@@ -517,10 +523,14 @@ function ModemBackend:read_identity()
 		return nil, err
 	end
 
-	local firmware = self._read_firmware(self.identity)
+	local firmware, firmware_err = self._read_firmware(self.identity)
 	-- Non-fatal: firmware may not be available yet, or the model hook may not be installed yet.
 	-- The driver will re-call read_identity() after model hooks are applied.
 	firmware = firmware or nil
+	-- A modem that can't report firmware status at all has its revision as the best version.
+	if not firmware and firmware_err == FIRMWARE_STATUS_UNSUPPORTED then
+		firmware = normalize_optional_string(modem_info.revision)
+	end
 
 	return modem_types.new.ModemIdentityInfo(
 		modem_info.imei,
