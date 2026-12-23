@@ -149,9 +149,11 @@ Within the existing `devicecode.config/gsm/1` schema, modem defaults and individ
 `modems.known` entries may specify:
 
 ```json
+"init_search_band": "4g",
 "cellular_modes": {
   "preferred": "4g",
-  "allowed": ["3g", "4g"]
+  "allowed": ["3g", "4g"],
+  "startup_timeout_s": 60
 }
 ```
 
@@ -164,7 +166,43 @@ have no significance.
 GSM applies settings only when the modem advertises an exact preferred/allowed
 pair. If no pair matches, GSM logs a warning and leaves the modem's current modes
 unchanged. It does not add or remove allowed generations or substitute a different
-preference, including `none` for a single-generation request.
+preference for a multi-generation request. With a single allowed generation,
+`preferred = none` and preferring that generation are equivalent; GSM accepts
+either representation advertised by the modem.
+
+`init_search_band` enables temporary narrowing on initial acquisition. It accepts
+`2g`, `3g`, `4g`, or `5g` and inherits from `modems.default`. All shipped GSM targets
+set it to `4g` for default and known modems. Omit it from both inheritance layers
+to apply the full allowed/preferred policy immediately, or use `false` on one
+modem to override an inherited value. Removing the flag during the initial window
+restores the full policy immediately.
+
+When enabled, GSM temporarily allows only the requested generation if it is in
+the configured allowed list. Otherwise it selects 4G, then 3G, then 2G, considering
+only allowed generations.
+A 5G-only configuration remains 5G-only. The initial restriction is applied before
+GSM enables or connects the modem. A transient failure to apply it defers those
+actions until a policy is verified. If the startup window expires first, retries
+apply the full configured policy before enabling or connecting.
+Single-generation initial policies are also verified before enable/connect,
+including 5G-only. Failed-state SIM recovery and its retries continue while mode
+settings are pending.
+
+When initial narrowing is enabled, on the first observed connection or after `startup_timeout_s` (default 60 seconds),
+GSM restores the complete configured allowed list and preferred generation. The
+window starts at the first usable reconciliation and includes mode-setting retries.
+Zero skips the temporary restriction; other values must be finite nonnegative
+numbers. Changes to unrelated settings, replayed configuration, and ordinary
+reconnections do not restart the window. An already-connected modem skips it.
+In-flight modem operations finish before expansion, and an initializing, locked,
+or connecting modem waits for a usable state. The expansion timer does not bypass
+an APN retry cooldown. The modem and network decide whether and when to move to another
+generation after expansion; this policy does not force a handover.
+
+Both the full configured combination and the temporary single-generation
+combination must be advertised by the modem. If the temporary combination is
+unsupported, GSM logs a warning and applies the full configured combination.
+It never adds a generation excluded by the user.
 
 Settings apply on modem discovery, configuration changes, and recovery, including
 when `autoconnect` is false. Initialization, locked SIMs, and failed modem states
@@ -176,6 +214,8 @@ produce per-modem warnings without blocking normal connection management.
 
 Omitting `cellular_modes` preserves existing behavior. Removing the effective
 settings stops managing modes; it does not reset the modem to automatic selection.
+If removed during the temporary restriction, GSM first restores the last configured
+full combination, retrying transient failures before releasing control.
 Unsupported requests and application failures log the requested pair and reason.
 
 HAL exposes `get` fields `supported_modes` (a list of combinations) and
@@ -185,6 +225,9 @@ The modem backend provides `read_modes()` and `set_modes(preferred, allowed)`;
 generation configuration validation belongs to GSM.
 
 ## GSM Internal Overview
+
+The reproducible on-box comparison is documented in
+[`tests/integration/onbox/init_search_band/README.md`](../tests/integration/onbox/init_search_band/README.md).
 
 ### Data Structures
 
