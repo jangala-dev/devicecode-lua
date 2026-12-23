@@ -65,7 +65,6 @@ function tests.test_modem_default_groups_emit_existing_fields()
 			ports = { device = 'test-device' },
 			sim = { sim = 'test-sim' },
 			network = { operator = 'test-operator' },
-			radio = { active_band_class = 'eutran-20' },
 			signal = { values = { lte = { rssi = -80 } } },
 			traffic = { rx_bytes = 123 },
 		}
@@ -74,7 +73,6 @@ function tests.test_modem_default_groups_emit_existing_fields()
 			ports = 102,
 			sim = 103,
 			network = 104,
-			radio = 107,
 			signal = 105,
 			traffic = 106,
 		}
@@ -82,7 +80,7 @@ function tests.test_modem_default_groups_emit_existing_fields()
 		m._get_group = function(_, group)
 			fetched[group] = true
 			count = count + 1
-			if count == 7 then m.state_pulse:close() end
+			if count == 6 then m.state_pulse:close() end
 			return snapshots[group], '', timestamps_for(group, observed_at[group])
 		end
 		m._emit_meta = function() return true end
@@ -93,14 +91,12 @@ function tests.test_modem_default_groups_emit_existing_fields()
 		end
 		m.state_pulse:signal()
 		m:emitter()
-		eq(count, 7)
+		eq(count, 6)
 		assert(fetched.identity and fetched.ports and fetched.sim)
 		assert(fetched.network and fetched.signal and fetched.traffic)
 		eq(emitted.schema, 'devicecode.hal.modem.info/1')
 		eq(emitted.values.imei, 'test')
 		eq(emitted.values.operator, 'test-operator')
-		eq(emitted.values.active_band_class, 'eutran-20')
-		eq(emitted.observed_at.active_band_class, 107)
 		eq(emitted.values.signal.lte.rssi, -80)
 		eq(emitted.values.rx_bytes, 123)
 		eq(emitted.observed_at.imei, 101)
@@ -123,7 +119,6 @@ function tests.test_modem_non_emitting_group_remains_requestable()
 				ports = { device = 'test-device' },
 				sim = { sim = 'test-sim' },
 				network = { operator = 'test-operator' },
-				radio = { active_band_class = 'eutran-20' },
 				signal = { values = {} },
 				traffic = { rx_bytes = 123 },
 			}
@@ -132,7 +127,6 @@ function tests.test_modem_non_emitting_group_remains_requestable()
 				ports = 202,
 				sim = 203,
 				network = 204,
-				radio = 207,
 				signal = 205,
 				traffic = 206,
 			}
@@ -140,7 +134,7 @@ function tests.test_modem_non_emitting_group_remains_requestable()
 			m._get_group = function(_, group)
 				count = count + 1
 				if group == 'network' then network_reads = network_reads + 1 end
-				if count == 7 then m.state_pulse:close() end
+				if count == 6 then m.state_pulse:close() end
 				return snapshots[group], '', timestamps_for(group, observed_at[group])
 			end
 			local got, operator = m:get(assert(args.new.ModemGetOpts('operator')))
@@ -154,7 +148,7 @@ function tests.test_modem_non_emitting_group_remains_requestable()
 			end
 			m.state_pulse:signal()
 			m:emitter()
-			eq(count, 7)
+			eq(count, 6)
 			eq(network_reads, 1)
 			eq(emitted.values.operator, nil)
 			eq(emitted.observed_at.operator, nil)

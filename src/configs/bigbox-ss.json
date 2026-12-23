@@ -673,7 +673,6 @@
         "default": {
           "enabled": true,
           "signal_freq": 10,
-          "apn_cache": true,
           "pdp_type": "IP",
           "init_search_band": "4g",
           "cellular_modes": {

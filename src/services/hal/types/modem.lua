@@ -123,13 +123,9 @@ ModemSimInfo.__index = ModemSimInfo
 ---@field access_techs string[]
 ---@field mcc string?
 ---@field mnc string?
+---@field active_band_class string?
 local ModemNetworkInfo = {}
 ModemNetworkInfo.__index = ModemNetworkInfo
-
----@class ModemRadioInfo
----@field active_band_class string?
-local ModemRadioInfo = {}
-ModemRadioInfo.__index = ModemRadioInfo
 
 ---@alias ModemSignalValues table<string, table<string, number>>
 
@@ -382,9 +378,10 @@ end
 ---@param access_techs string[]?
 ---@param mcc string?
 ---@param mnc string?
+---@param active_band_class string?
 ---@return ModemNetworkInfo?
 ---@return string error
-function new.ModemNetworkInfo(operator, access_techs, mcc, mnc)
+function new.ModemNetworkInfo(operator, access_techs, mcc, mnc, active_band_class)
 	local ok, err = validate_optional_string(operator, 'operator')
 	if not ok then
 		return nil, err
@@ -401,23 +398,18 @@ function new.ModemNetworkInfo(operator, access_techs, mcc, mnc)
 	if not ok then
 		return nil, err
 	end
+	ok, err = validate_optional_string(active_band_class, 'active_band_class')
+	if not ok then
+		return nil, err
+	end
 
 	return setmetatable({
 		operator = operator,
 		access_techs = access_techs,
 		mcc = mcc,
 		mnc = mnc,
+		active_band_class = active_band_class,
 	}, ModemNetworkInfo), ""
-end
-
----Create optional radio telemetry separately from APN network identifiers.
----@param active_band_class string?
----@return ModemRadioInfo?
----@return string error
-function new.ModemRadioInfo(active_band_class)
-	local ok, err = validate_optional_string(active_band_class, 'active_band_class')
-	if not ok then return nil, err end
-	return setmetatable({ active_band_class = active_band_class }, ModemRadioInfo), ""
 end
 
 ---Create a new ModemSignalInfo.
@@ -546,7 +538,6 @@ end
 ---@field read_ports fun(self: ModemBackend): ModemPortsInfo?, string
 ---@field read_sim_info fun(self: ModemBackend): ModemSimInfo?, string
 ---@field read_network_info fun(self: ModemBackend): ModemNetworkInfo?, string
----@field read_radio_info fun(self: ModemBackend): ModemRadioInfo?, string
 ---@field read_access_techs fun(self: ModemBackend): string[]?, string
 ---@field read_signal fun(self: ModemBackend): ModemSignalInfo?, string
 ---@field read_traffic fun(self: ModemBackend): ModemTrafficInfo?, string
@@ -607,7 +598,6 @@ end
 ---| ModemPortsInfo
 ---| ModemSimInfo
 ---| ModemNetworkInfo
----| ModemRadioInfo
 ---| ModemSignalInfo
 ---| ModemTrafficInfo
 ---| ModemPdpInfo
@@ -619,7 +609,6 @@ return {
 	ModemPortsInfo = ModemPortsInfo,
 	ModemSimInfo = ModemSimInfo,
 	ModemNetworkInfo = ModemNetworkInfo,
-	ModemRadioInfo = ModemRadioInfo,
 	ModemSignalInfo = ModemSignalInfo,
 	ModemTrafficInfo = ModemTrafficInfo,
 	ModemStateEvent = ModemStateEvent,
