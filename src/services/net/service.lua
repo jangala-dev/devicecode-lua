@@ -775,9 +775,9 @@ local function return_apply_to_pending(state, result, reason)
 end
 
 -- A failed apply leaves the box on the configuration it rolled back to, which on
--- a cold boot is the image default. Try again: without limit until one apply has
--- worked, as there is nothing good to keep, then only a few times, because every
--- attempt interrupts the working network it rolls back to.
+-- a cold boot is the image default. Try again: without limit until an apply has
+-- put a network in place, then only a few times, because every attempt interrupts
+-- the network that is working.
 local APPLY_RETRY_S = 15
 local APPLY_RETRY_MAX_S = 300
 local APPLY_RETRY_LIMIT = 3
@@ -786,7 +786,7 @@ local function schedule_apply_retry(state)
 	local gen = state.current_generation
 	if not gen or not state.base_intent then return end
 	local attempt = state.apply_failures
-	if state.apply_succeeded and attempt > APPLY_RETRY_LIMIT then
+	if state.network_in_place and attempt > APPLY_RETRY_LIMIT then
 		obs_log(state.svc, 'warn', { what = 'apply_retry_exhausted', generation = gen.generation, attempts = attempt })
 		return
 	end
@@ -880,7 +880,7 @@ local function handle_apply_done(state, ev)
 	local ok_pub, pub_err = publish_snapshot(state)
 	if ok_pub ~= true then return nil, pub_err end
 	if apply_ok then
-		state.apply_succeeded = true
+		state.network_in_place = true
 		state.apply_failures = 0
 		reconcile_gsm_member_interfaces(state)
 		local ok, err = reconcile_speedtests(state, 'apply_done')
@@ -888,6 +888,9 @@ local function handle_apply_done(state, ev)
 		publish_snapshot(state)
 		return ok, err
 	end
+	-- partial: the network was activated and only a later step (shaping) failed.
+	local failure = result.result and result.result.reason
+	if type(failure) == 'table' and failure.partial == true then state.network_in_place = true end
 	state.apply_failures = state.apply_failures + 1
 	schedule_apply_retry(state)
 	return true, nil
@@ -1641,7 +1644,7 @@ function M.run(scope, params)
 		next_apply_id = 1,
 		apply_retry_s = params.apply_retry_s or APPLY_RETRY_S,
 		apply_failures = 0,
-		apply_succeeded = false,
+		network_in_place = false,
 		next_speedtest_id = 1,
 		next_speedtest_retry_id = 1,
 		next_weight_apply_id = 1,

@@ -1311,13 +1311,13 @@ function tests.test_no_route_apply_returns_to_pending_not_degraded()
 end
 
 -- Applies fail while fails() is true. Returns a wait for the nth apply call.
-local function start_with_failing_applies(scope, fails)
+local function start_with_failing_applies(scope, fails, partial)
 	local b = busmod.new()
 	local conn = b:connect()
 	local calls = {}
 	bind_network_config_apply(scope, conn, calls, function ()
 		if fails() then
-			return { ok = false, code = 500, reason = { code = 'backend_failed', err = 'wired_readback_failed' } }
+			return { ok = false, code = 500, reason = { ok = false, err = 'test failure', partial = partial } }
 		end
 		return { ok = true, reason = { ok = true, applied = true, changed = true } }
 	end)
@@ -1356,6 +1356,14 @@ function tests.test_failed_apply_over_a_working_network_stops_retrying()
 		eq(h.wait_calls(6, 2), 5, 'one apply and three retries')
 		h.conn:retain(topics.config(), { rev = 3, data = cfg() })
 		eq(h.wait_calls(10, 2), 9, 'a new config gets its own retries')
+		h.child:cancel('test complete')
+	end)
+end
+
+function tests.test_failed_shaping_on_an_activated_network_stops_retrying()
+	run_virtual_fibers.run_auto(function (scope)
+		local h = start_with_failing_applies(scope, function () return true end, true)
+		eq(h.wait_calls(5, 2), 4, 'one apply and three retries')
 		h.child:cancel('test complete')
 	end)
 end
