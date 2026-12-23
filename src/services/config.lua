@@ -238,9 +238,7 @@ function M.start(conn, opts)
 					else
 						local n = svc:now()
 						flush_at = n + retry_s
-						-- The deadline bounds coalescing before a write attempt. Once
-						-- attempted, an expired deadline must not bypass retry backoff.
-						flush_deadline = math.huge
+						flush_deadline = math.min(flush_deadline, n + max_delay_s)
 						retry_s = math.min(retry_s * 2, retry_max_s)
 						svc:status('degraded', { reason = 'persist_failed', err = tostring(err) })
 					end

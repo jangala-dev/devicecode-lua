@@ -2,7 +2,6 @@
 
 local fibers   = require 'fibers'
 local op       = require 'fibers.op'
-local runtime  = require 'fibers.runtime'
 local resource = require 'devicecode.support.resource'
 
 ---@class BlobSource
@@ -179,16 +178,12 @@ local function copy_op(source, sink, opts)
 				return bytes
 			end
 
-			if chunk == '' then
-				-- Empty chunks carry no bytes and may be immediately ready forever.
-				runtime.yield()
-			else
-				local ok, werr = fibers.perform(sink:write_chunk_op(chunk))
-				if ok == nil then
-					error(werr or 'write failed', 0)
-				end
-				bytes = bytes + #chunk
+			local ok, werr = fibers.perform(sink:write_chunk_op(chunk))
+			if ok == nil then
+				error(werr or 'write failed', 0)
 			end
+
+			bytes = bytes + #chunk
 		end
 	end)
 end

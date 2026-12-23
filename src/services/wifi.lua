@@ -916,7 +916,7 @@ function WifiService.start(conn, opts)
 		if which == 'cancel' then break end
 
 		if not msg then
-			error('wifi ' .. tostring(which) .. ' subscription closed', 0)
+			svc:obs_log('debug', { what = 'subscription_closed', source = which })
 		elseif which == 'cfg' then
 			on_cfg(ctx, msg)
 		elseif which == 'radio' then
