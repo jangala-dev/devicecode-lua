@@ -811,7 +811,7 @@ function M.start(conn, ctx)
 				if type(ev) == 'table' and ev.kind == 'monitor_config_changed' then
 					apply_storage_config(ev.raw, 'config_changed')
 				elseif type(ev) == 'table' and ev.kind == 'monitor_config_closed' then
-					svc:warn('monitor_config_watch_closed', { summary = 'monitor config watch closed', err = ev.err })
+					error('monitor config watch closed: ' .. tostring(ev.err or 'closed'), 0)
 				end
 			elseif source == 'rpc' then
 				local endpoint = idx and endpoints[idx] or nil
