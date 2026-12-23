@@ -17,7 +17,8 @@ local tests = {}
 local function eq(a, b) assert(a == b, 'expected ' .. tostring(b) .. ', got ' .. tostring(a)) end
 ---@return ModemBackend
 local function backend()
-	local b = setmetatable({ identity = { at_port = '/dev/test-at' } }, linux_mm._test.ModemBackend)
+	local b = setmetatable({ identity = { address = '/org/freedesktop/ModemManager1/Modem/7' } },
+		linux_mm._test.ModemBackend)
 	quectel.add_model_funcs(b, { model = 'unknown-quectel' })
 	return b
 end
@@ -25,7 +26,7 @@ local function with_at(responder, body, timeout)
 	local saved = at.send_op
 	local commands = {}
 	at.send_op = function(port, command, opts)
-		eq(port, '/dev/test-at')
+		eq(port, '/org/freedesktop/ModemManager1/Modem/7')
 		commands[#commands + 1] = command
 		if opts and opts.on_dispatch then opts.on_dispatch() end
 		return responder(command, #commands)
@@ -48,7 +49,7 @@ end
 local function construct_backend(plugin, model, revision)
 	local info = { plugin = plugin, model = model, revision = revision or '' }
 	local b = setmetatable({
-		identity = { at_port = '/dev/test-at' },
+		identity = { address = '/org/freedesktop/ModemManager1/Modem/7' },
 		base = 'linux_mm',
 		read_identity = function() return info, '' end,
 		_read_firmware = function() return '01.003', '' end,
@@ -330,7 +331,7 @@ end
 function tests.test_pdp_setter_verifies_silent_timeout()
 	with_at(function(_, n)
 		if n == 1 then return op.always({ context_line(1, 'IPV6') }) end
-		if n == 2 then return sleep.sleep_op(math.huge) end
+		if n == 2 then return op.always(nil, 'at_command_timeout') end
 		return op.always({ context_line(1, 'IP') })
 	end, function(b, commands)
 		local result = b:set_pdn_type(1, 'IP')
