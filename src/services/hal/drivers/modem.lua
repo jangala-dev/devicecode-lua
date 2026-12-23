@@ -116,9 +116,9 @@ local GROUP_FIELDS = {
 			"operator",
 			"mcc",
 			"mnc",
-			"active_band_class",
 		},
 	},
+	radio = { fields = { "active_band_class" }, does_emit = true },
 	signal = {
 		does_emit = true,
 		fields = {
@@ -151,7 +151,7 @@ end
 
 local FIELD_TO_GROUP, VALID_GROUPS = normalise_groups(GROUP_FIELDS)
 
-local EMIT_GROUP_ORDER = { 'ports', 'sim', 'network', 'signal', 'traffic', 'identity' }
+local EMIT_GROUP_ORDER = { 'ports', 'sim', 'network', 'signal', 'traffic', 'identity', 'radio' }
 
 local GROUP_FETCHERS = {
 	modes = "read_modes",
@@ -159,6 +159,7 @@ local GROUP_FETCHERS = {
 	ports = "read_ports",
 	sim = "read_sim_info",
 	network = "read_network_info",
+	radio = "read_radio_info",
 	signal = "read_signal",
 	traffic = "read_traffic",
 	pdp = "read_pdp_info",
@@ -307,7 +308,7 @@ function Modem:invalidate_groups(groups)
 end
 
 function Modem:_invalidate_dynamic()
-	self:invalidate_groups { 'sim', 'network', 'signal', 'traffic', 'modes' }
+	self:invalidate_groups { 'sim', 'network', 'radio', 'signal', 'traffic', 'modes' }
 end
 
 ---@param opts ModemSetModesOpts
@@ -317,7 +318,7 @@ function Modem:set_modes(opts)
 	end
 	local ok, err = self.backend:set_modes(opts.preferred, opts.allowed)
 	if not ok then return return_error(err, 1) end
-	self:invalidate_groups { 'modes', 'network', 'signal', 'traffic' }
+	self:invalidate_groups { 'modes', 'network', 'radio', 'signal', 'traffic' }
 	self.state_pulse:signal()
 	return true
 end
@@ -501,7 +502,7 @@ function Modem:connect(opts)
 	if not ok then
 		return return_error(err, 1)
 	end
-	self:invalidate_groups { 'network', 'signal', 'traffic' }
+	self:invalidate_groups { 'network', 'radio', 'signal', 'traffic' }
 	return true
 end
 
@@ -514,7 +515,7 @@ function Modem:disconnect()
 	if not ok then
 		return return_error(err, 1)
 	end
-	self:invalidate_groups { 'network', 'signal', 'traffic' }
+	self:invalidate_groups { 'network', 'radio', 'signal', 'traffic' }
 	return true
 end
 
@@ -801,9 +802,9 @@ function Modem:modem_lifecycle_monitor()
 		if to_state == 'failed' or to_state == 'disabled' then
 			self:_invalidate_dynamic()
 		elseif to_state == 'locked' then
-			self:invalidate_groups { 'network', 'signal', 'traffic' }
+			self:invalidate_groups { 'network', 'radio', 'signal', 'traffic' }
 		else
-			self:invalidate_groups { 'network', 'signal', 'traffic' }
+			self:invalidate_groups { 'network', 'radio', 'signal', 'traffic' }
 		end
 		self:_emit_state('card', state_update)
 

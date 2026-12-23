@@ -10,6 +10,18 @@ local function eq(a, b, msg)
 end
 local function ok(v, msg) if not v then fail(msg or 'expected truthy') end end
 
+function tests.test_radio_info_accepts_an_observed_band_or_absence()
+	local radio, err = modem_types.new.ModemRadioInfo('eutran-20')
+	ok(radio, err)
+	eq(radio.active_band_class, 'eutran-20')
+	local absent, absent_err = modem_types.new.ModemRadioInfo(nil)
+	ok(absent, absent_err)
+	eq(absent.active_band_class, nil)
+	local invalid, invalid_err = modem_types.new.ModemRadioInfo(20)
+	eq(invalid, nil)
+	ok(invalid_err:find('active_band_class', 1, true))
+end
+
 function tests.test_modem_signal_info_accepts_technology_keyed_numeric_values()
 	local info, err = modem_types.new.ModemSignalInfo({
 		lte = { rsrp = -97, rsrq = -11.5 },
