@@ -703,6 +703,7 @@ local function handle_config_changed(state, ev)
 
 	state.next_generation = intent.generation + 1
 	state.base_intent = intent
+	state.apply_failures = 0
 	cancel_active_generation(state, 'config_replaced')
 	obs_event(state.svc, 'config_accepted', {
 		rev = intent.rev,
@@ -773,6 +774,51 @@ local function return_apply_to_pending(state, result, reason)
 	return publish_snapshot(state)
 end
 
+-- A failed apply leaves the box on the configuration it rolled back to, which on
+-- a cold boot is the image default. Try again: without limit until one apply has
+-- worked, as there is nothing good to keep, then only a few times, because every
+-- attempt interrupts the working network it rolls back to.
+local APPLY_RETRY_S = 15
+local APPLY_RETRY_MAX_S = 300
+local APPLY_RETRY_LIMIT = 3
+
+local function schedule_apply_retry(state)
+	local gen = state.current_generation
+	if not gen or not state.base_intent then return end
+	local attempt = state.apply_failures
+	if state.apply_succeeded and attempt > APPLY_RETRY_LIMIT then
+		obs_log(state.svc, 'warn', { what = 'apply_retry_exhausted', generation = gen.generation, attempts = attempt })
+		return
+	end
+	local delay_s = math.min(state.apply_retry_s * 2 ^ math.min(attempt - 1, 10), APPLY_RETRY_MAX_S)
+	local spawned, err = state.scope:spawn(function ()
+		sleep.sleep(delay_s)
+		queue.assert_admit_required(state.done_tx, {
+			kind = 'apply_retry_due',
+			generation = gen.generation,
+		}, 'net_apply_retry_report_failed')
+	end)
+	obs_log(state.svc, 'warn', {
+		what = spawned and 'apply_retry_scheduled' or 'apply_retry_not_scheduled',
+		generation = gen.generation, attempt = attempt, delay_s = delay_s, err = err and tostring(err) or nil,
+	})
+end
+
+local function handle_apply_retry_due(state, ev)
+	local gen = state.current_generation
+	-- A newer configuration, or an apply already waiting, replaces the retry.
+	if state.active_apply or state.pending_intent or not gen or gen.generation ~= ev.generation then
+		return true, nil
+	end
+	local intent = tablex.deep_copy(state.base_intent)
+	intent.generation = state.next_generation
+	state.next_generation = state.next_generation + 1
+	cancel_active_generation(state, 'apply_retry')
+	local ok, err = accept_pending_intent(state, intent, 'apply_retry')
+	if ok ~= true then return nil, err end
+	return reconcile_apply_admission(state, 'apply_retry')
+end
+
 local function handle_apply_done(state, ev)
 	if not stale.apply_current(state, ev) then
 		stale.reject(state, ev)
@@ -834,12 +880,16 @@ local function handle_apply_done(state, ev)
 	local ok_pub, pub_err = publish_snapshot(state)
 	if ok_pub ~= true then return nil, pub_err end
 	if apply_ok then
+		state.apply_succeeded = true
+		state.apply_failures = 0
 		reconcile_gsm_member_interfaces(state)
 		local ok, err = reconcile_speedtests(state, 'apply_done')
 		mark_domain_dirty(state, 'wan_runtime')
 		publish_snapshot(state)
 		return ok, err
 	end
+	state.apply_failures = state.apply_failures + 1
+	schedule_apply_retry(state)
 	return true, nil
 end
 
@@ -1467,6 +1517,8 @@ local function handle_event(state, ev)
 		return handle_config_changed(state, ev)
 	elseif ev.kind == 'net_apply_done' then
 		return handle_apply_done(state, ev)
+	elseif ev.kind == 'apply_retry_due' then
+		return handle_apply_retry_due(state, ev)
 	elseif ev.kind == 'observed_state' then
 		return handle_observed_state(state, ev)
 	elseif ev.kind == 'gsm_uplink_changed' or ev.kind == 'gsm_uplink_replay_done' or ev.kind == 'gsm_uplink_unknown' then
@@ -1587,6 +1639,9 @@ function M.run(scope, params)
 		capability_status_subs = nil,
 		next_generation = 1,
 		next_apply_id = 1,
+		apply_retry_s = params.apply_retry_s or APPLY_RETRY_S,
+		apply_failures = 0,
+		apply_succeeded = false,
 		next_speedtest_id = 1,
 		next_speedtest_retry_id = 1,
 		next_weight_apply_id = 1,

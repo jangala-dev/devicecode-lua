@@ -1310,6 +1310,70 @@ function tests.test_no_route_apply_returns_to_pending_not_degraded()
 	end)
 end
 
+-- Applies fail while fails() is true. Returns a wait for the nth apply call.
+local function start_with_failing_applies(scope, fails)
+	local b = busmod.new()
+	local conn = b:connect()
+	local calls = {}
+	bind_network_config_apply(scope, conn, calls, function ()
+		if fails() then
+			return { ok = false, code = 500, reason = { code = 'backend_failed', err = 'wired_readback_failed' } }
+		end
+		return { ok = true, reason = { ok = true, applied = true, changed = true } }
+	end)
+	retain_network_config_status(conn, 'available')
+	local child = start_service(scope, conn, { conn = conn, observe = false, apply_retry_s = 0.01 })
+	conn:retain(topics.config(), { rev = 1, data = cfg() })
+	local function wait_calls(n, timeout)
+		local deadline = fibers.now() + timeout
+		while #calls < n and fibers.now() < deadline do fibers.perform(sleep.sleep_op(0.001)) end
+		return #calls
+	end
+	return { conn = conn, child = child, wait_calls = wait_calls }
+end
+
+function tests.test_failed_first_apply_is_retried_until_it_works()
+	run_virtual_fibers.run_auto(function (scope)
+		local failing = true
+		local h = start_with_failing_applies(scope, function () return failing end)
+		-- 10+20+40+80+160 ms: past the limit that holds once an apply has worked.
+		eq(h.wait_calls(6, 1), 6, 'a box with no working network keeps trying')
+		failing = false
+		eq(h.wait_calls(7, 1), 7, 'the next retry applies')
+		eq(h.wait_calls(8, 2), 7, 'nothing to retry after success')
+		h.child:cancel('test complete')
+	end)
+end
+
+function tests.test_failed_apply_over_a_working_network_stops_retrying()
+	run_virtual_fibers.run_auto(function (scope)
+		local failing = false
+		local h = start_with_failing_applies(scope, function () return failing end)
+		eq(h.wait_calls(1, 1), 1)
+		fibers.perform(sleep.sleep_op(0.005))
+		failing = true
+		h.conn:retain(topics.config(), { rev = 2, data = cfg() })
+		eq(h.wait_calls(6, 2), 5, 'one apply and three retries')
+		h.conn:retain(topics.config(), { rev = 3, data = cfg() })
+		eq(h.wait_calls(10, 2), 9, 'a new config gets its own retries')
+		h.child:cancel('test complete')
+	end)
+end
+
+function tests.test_new_config_replaces_a_waiting_apply_retry()
+	run_virtual_fibers.run_auto(function (scope)
+		local failing = true
+		local h = start_with_failing_applies(scope, function () return failing end)
+		eq(h.wait_calls(1, 1), 1)
+		fibers.perform(sleep.sleep_op(0.005))
+		failing = false
+		h.conn:retain(topics.config(), { rev = 2, data = cfg() })
+		eq(h.wait_calls(2, 0.004), 2)
+		eq(h.wait_calls(3, 1), 2, 'the stale retry does nothing')
+		h.child:cancel('test complete')
+	end)
+end
+
 function tests.test_network_config_backend_failure_still_degrades()
 	run_virtual_fibers.run_auto(function (scope)
 		local b = busmod.new()
