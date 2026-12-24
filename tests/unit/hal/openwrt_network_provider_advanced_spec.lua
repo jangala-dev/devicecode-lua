@@ -1075,9 +1075,13 @@ function tests.test_segment_shaping_compiles_budgeted_peak_layout()
 		eq(result.shaping.links.bpagg.iface, 'br-bpagg')
 		local all = table.concat(batch_text, '\n')
 		contains(all, 'qdisc add dev br-bpagg root handle 1: htb default 1', 'aggregate budgeted_peak should keep unmatched root traffic on root default class')
-		contains(all, 'class replace dev br-bpagg parent 20: classid 20:1002 htb rate 2mbit burst 500k ceil 2mbit cburst 500k', 'download host budget should be under aggregate with sustained ceil')
-		contains(all, 'qdisc add dev br-bpagg parent 20:1002 handle 1002: htb default 1', 'download host budget should own a peak HTB qdisc')
-		contains(all, 'class replace dev br-bpagg parent 1002: classid 1002:1 htb rate 8mbit ceil 8mbit', 'download host peak class should cap burst spend rate')
+		contains(all, 'class replace dev br-bpagg parent 20: classid 20:1002 htb rate 2mbit burst 500k ceil 8mbit\n',
+			'download host should enforce both buckets without borrowing')
+		contains(all, 'class replace dev ifb_br_bpagg parent 20: classid 20:1002 htb rate 1500kbit burst 225k ceil 6mbit\n',
+			'upload host should enforce both buckets without borrowing')
+		contains(all, 'qdisc add dev br-bpagg parent 20:1002 fq_codel', 'fq_codel should attach directly to the host')
+		eq(all:find('handle 1002:', 1, true), nil, 'host should not own a peak HTB qdisc')
+		eq(all:find('classid 1002:1', 1, true), nil, 'host should not need a peak class')
 		contains(all, 'filter add dev br-bpagg parent 20: protocol ip prio 99 handle 1: u32 divisor 256', 'aggregate budgeted_peak should classify hosts under the segment aggregate qdisc')
 		contains(all, 'qdisc add dev br-bpagg parent 1:20 handle 20: htb default 100', 'aggregate budgeted_peak should install an inner HTB under the segment aggregate')
 		provider:terminate('test complete')
@@ -1085,7 +1089,7 @@ function tests.test_segment_shaping_compiles_budgeted_peak_layout()
 end
 
 
-function tests.test_inline_segment_shaping_compiles_budgeted_peak_layout()
+function tests.test_segment_shaping_without_aggregate_keeps_hosts_parentless()
 	fibers.run(function()
 		local batch_text = {}
 		local segment_intent = {
@@ -1094,8 +1098,6 @@ function tests.test_inline_segment_shaping_compiles_budgeted_peak_layout()
 				inlinebp = {
 					kind = 'user', vlan = { id = 233 }, addressing = { ipv4 = { mode = 'static', cidr = '172.28.32.1/30' } },
 					shaping = {
-						download = { limit = '40mbit' },
-						upload = { limit = '10mbit' },
 						host_default = {
 							mode = 'budgeted_peak',
 							download = { sustained_rate = '2mbit', peak_rate = '8mbit', burst_budget = '500k' },
@@ -1120,10 +1122,91 @@ function tests.test_inline_segment_shaping_compiles_budgeted_peak_layout()
 		eq(result.ok, true)
 		eq(result.shaping.links.inlinebp.iface, 'br-inlinebp')
 		local all = table.concat(batch_text, '\n')
-		contains(all, 'class replace dev br-inlinebp parent 20: classid 20:1002 htb rate 2mbit burst 500k ceil 2mbit cburst 500k', 'inline segment host budget should compile')
-		contains(all, 'class replace dev br-inlinebp parent 1002: classid 1002:1 htb rate 8mbit ceil 8mbit', 'inline segment peak class should compile')
+		contains(all, 'class replace dev br-inlinebp parent 1: classid 1:1002 htb rate 2mbit burst 500k ceil 8mbit\n',
+			'download host should attach directly to the root qdisc')
+		contains(all, 'class replace dev ifb_br_inlinebp parent 1: classid 1:1002 htb rate 1500kbit burst 225k ceil 6mbit\n',
+			'upload host should attach directly to the root qdisc')
+		contains(all, 'qdisc add dev br-inlinebp parent 1:1002 fq_codel', 'fq_codel should attach directly to the host')
+		eq(all:find('handle 20: htb', 1, true), nil, 'no segment aggregate qdisc should be installed')
+		eq(all:find('handle 1002:', 1, true), nil, 'no per-host peak qdisc should be installed')
 		provider:terminate('test complete')
 	end)
+end
+
+local function capture_normalised_segment_shaping(id, shaping)
+	local output
+	fibers.run(function()
+		local batches = {}
+		local apply_intent = ok(net_config.normalise({
+			schema = 'devicecode.config/net/1',
+			segments = {
+				[id] = {
+					kind = 'user', vlan = { id = 234 },
+					addressing = { ipv4 = { mode = 'static', cidr = '172.28.32.1/30' } }, shaping = shaping,
+				},
+			},
+		}))
+		local provider = ok(provider_loader.new({
+			provider = 'openwrt', allow_fake_uci = true, platform = { segment_trunk = { ifname = 'eth0' } },
+			run_cmd = function() return true, '', nil end,
+			shaper_run_cmd = function(argv)
+				if argv[1] == 'tc' and argv[2] == '-batch' then
+					local f = ok(io.open(argv[3], 'rb'))
+					batches[#batches + 1] = f:read('*a')
+					f:close()
+				end
+				return true, '', nil
+			end,
+		}, {}))
+		local result = fibers.perform(provider:apply_op({ intent = apply_intent }))
+		eq(result.ok, true, result.err)
+		provider:terminate('test complete')
+		output = table.concat(batches, '\n')
+	end)
+	return output
+end
+
+local function host_shaping(fq)
+	return {
+		host_default = {
+			mode = 'budgeted_peak',
+			download = { sustained_rate = '2mbit', peak_rate = '8mbit', burst_budget = '500k' },
+			upload = { sustained_rate = '1500kbit', peak_rate = '6mbit', burst_budget = '225k' },
+			fq_codel = fq,
+		},
+	}
+end
+
+function tests.test_segment_shaping_preserves_normalised_host_fq_codel()
+	local all = capture_normalised_segment_shaping('fqhost', host_shaping({
+		flows = 32, limit = 1000, memory_limit = '256Kb', ecn = false,
+	}))
+	local count = 0
+	for line in all:gmatch('[^\n]+') do
+		if line:find('fq_codel', 1, true) then
+			contains(line, 'fq_codel limit 1000 flows 32', 'every host and direction should use the requested small queues')
+			contains(line, 'memory_limit 256Kb', 'memory cap should survive normalisation')
+			contains(line, 'noecn', 'false options should survive precedence resolution')
+			count = count + 1
+		end
+	end
+	eq(count, 4, 'two hosts should have one fq_codel leaf in each direction')
+end
+
+function tests.test_segment_fq_codel_overrides_host_options_and_retains_other_defaults()
+	local shaping = host_shaping({ flows = 32, memory_limit = '256Kb', ecn = true })
+	shaping.fq_codel = { flows = 64, ecn = false }
+	local all = capture_normalised_segment_shaping('fqsegment', shaping)
+	contains(all, 'fq_codel limit 10240 flows 64',
+		'segment options should override host options and inherit queue defaults')
+	contains(all, 'target 5ms interval 100ms memory_limit 256Kb noecn',
+		'unspecified host settings and defaults should survive segment overrides')
+end
+
+function tests.test_segment_shaping_uses_explicit_fq_codel_defaults_when_options_are_omitted()
+	local all = capture_normalised_segment_shaping('fqdefault', host_shaping())
+	contains(all, 'fq_codel limit 10240 flows 1024 target 5ms interval 100ms memory_limit 16Mb',
+		'empty normalised tables should inherit backend defaults')
 end
 
 function tests.test_wan_member_shaping_renders_router_exemption_marks_and_wan_mark_link()
